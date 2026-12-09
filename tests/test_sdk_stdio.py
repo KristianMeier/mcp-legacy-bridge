@@ -72,3 +72,19 @@ async def test_sdk_tool_error_is_visible_to_model():
 async def test_sdk_legacy_ping():
     async with Client(params(), mode="legacy") as client:
         await client.send_ping()
+
+
+@pytest.mark.db
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_sdk_answers_headline_question(mode, reader):
+    """Fase 3: 'Hvilke 5 kunder har flest åbne ordrer over 10.000 kr.?' via SDK'et."""
+    from tests.test_business import TOP5_ARGS, TOP5_FACIT_SQL
+
+    facit = [(r["knr"], r["n"]) for r in (await reader.fetch(TOP5_FACIT_SQL))[:5]]
+    async with Client(params("support"), mode=mode) as client:
+        names = {t.name for t in (await client.list_tools()).tools}
+        assert {"list_business_entities", "describe_entity", "query_entity", "explain_business_rule"} <= names
+        assert "run_sql" not in names  # support må ikke bruge run_sql
+        result = await client.call_tool("query_entity", TOP5_ARGS)
+        assert result.is_error is False
+        assert [(r["kundenummer"], r["antal"]) for r in result.structured_content["rows"]] == facit

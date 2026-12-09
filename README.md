@@ -2,7 +2,7 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 2 af 6 (legacy-databasen) er færdig.
+> Status: fase 3 af 6 (semantisk lag og værktøjer) er færdig.
 
 ## Quickstart
 
@@ -22,10 +22,30 @@ Start serveren på stdio (rollen vælges med `MCP_LEGACY_ROLE`):
 uv run python -m mcp_legacy stdio
 ```
 
+Tjek, at det semantiske lag passer til databasen:
+
+```powershell
+uv run python -m mcp_legacy check
+```
+
 Prøv den med MCP Inspector:
 
 ```powershell
 npx -y @modelcontextprotocol/inspector@2.18.0 --cli -e MCP_LEGACY_DEBUG_TOOLS=1 uv run python -m mcp_legacy stdio --method tools/list
+```
+
+Tilføj den til Claude Desktop (`claude_desktop_config.json`). Stien er projektmappen:
+
+```json
+{
+  "mcpServers": {
+    "ordre2004": {
+      "command": "uv",
+      "args": ["run", "--directory", "C:/sti/til/mcp-legacy-bridge", "python", "-m", "mcp_legacy", "stdio"],
+      "env": { "MCP_LEGACY_ROLE": "support" }
+    }
+  }
+}
 ```
 
 Bemærkninger til Windows:
@@ -51,7 +71,34 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 ## Faser
 
 - [x] **Fase 1, protokollen:** JSON-RPC 2.0 med fejlkoder og batch, livscyklus for begge generationer, `server/discover`, `ping`, tools, resources, prompts, paginering, annullering og stdio-transport. SDK'et og MCP Inspector kan forbinde og kalde ekko-værktøjet.
+- [x] **Fase 3, semantisk lag og værktøjer:** Se [Værktøjer](#værktøjer). Verificeret med SDK'et som klient. Claude Desktop er ikke testet automatisk, se kendte begrænsninger.
 - [x] **Fase 2, legacy-database:** Postgres i Docker med ORDRE2004-skemaet (`KUNDE_MST`, `ORD_HDR`, `ORD_LIN`, `VARE_TAB`, `FAKT_X`, `KODE_TAB`). 5.000 kunder og 50.000 ordrer genereret med `faker` (`da_DK`). Data har kryptiske kolonnenavne, statuskoder som tal, datoer som tekst i to formater, beløb i øre, ingen fremmednøgler, dubletter af kunder og ordrelinjer, NULL-værdier og en ufuldstændig kodetabel. Reglerne står kun i [systembeskrivelsen](docs/legacy/systembeskrivelse.md). Serveren forbinder som `mcp_reader`, der kun har `SELECT` og read-only-transaktioner.
+
+## Værktøjer
+
+| Værktøj | Roller | Hvad det gør |
+|---|---|---|
+| `list_business_entities` | alle | Viser de forretningsbegreber, rollen kan se |
+| `describe_entity(name)` | alle | Felter, typer, koder, relationer og hvilke regler felterne bygger på |
+| `query_entity(name, filters, fields, limit, ...)` | alle | Struktureret forespørgsel med `group_by`, `aggregates`, `having` og `order_by`. Ingen SQL fra klienten |
+| `run_sql(sql)` | analyst | Én SELECT mod de rå tabeller gennem SQL-vagten |
+| `explain_business_rule(topic)` | alle | Opslag i systembeskrivelsen og kodeordbogen |
+
+Ressourcer: `legacy://semantisk-lag` (filtreret til rollen), `legacy://koder` og `legacy://docs/systembeskrivelse`. Prompt: `forretningsspoergsmaal`.
+
+Det [semantiske lag](mcp_legacy/db/semantic_layer.yaml) oversætter `ORD_HDR.STAT_KD IN (1,2,3,9)` til `ordre.er_aaben`, datoer i to tekstformater til rigtige datoer, øre til kroner og koder til tekst. Ordrebeløbet beregnes fra ordrelinjerne uden dubletter via et afledt join, der kun kommer med, når feltet bruges. `query_entity` bygger SQL alene af fragmenter fra laget, og alle værdier sendes som parametre.
+
+Hovedspørgsmålet fra fase 3, "Hvilke 5 kunder har flest åbne ordrer over 10.000 kr.?", er ét kald:
+
+```json
+{"name": "ordre",
+ "filters": [{"field": "er_aaben", "value": true}, {"field": "beloeb_ex_moms", "op": ">", "value": 10000}],
+ "group_by": ["kundenummer", "kunde.navn"],
+ "aggregates": [{"function": "count", "alias": "antal"}],
+ "order_by": [{"field": "antal", "direction": "desc"}], "limit": 5}
+```
+
+Svaret er kunde 16568 (19 ordrer), 14279 (8), 14950 (7), 10814 (4) og 17192 (4). En test sammenligner med en uafhængig facit skrevet direkte i SQL, både i processen og gennem SDK'et over stdio.
 
 ## Legacy-databasen
 
@@ -65,7 +112,6 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 | `KODE_TAB` | Kodetekster | Mangler ordrestatus 9 og fakturastatus 5. |
 
 Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mails bruger kun de reserverede domæner `example.com`, `example.net` og `example.org`. Generatoren er deterministisk (seed 2004, referencedato 1. december 2026).
-- [ ] Fase 3, semantisk lag og værktøjer
 - [ ] Fase 4, sikkerhed
 - [ ] Fase 5, streamable HTTP og auth
 - [ ] Fase 6, evaluering
@@ -85,8 +131,11 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 - **Specifikationen havde flyttet sig.** Projektbeskrivelsen bad om `initialize`, `ping` og HTTP-sessioner, men den aktuelle MCP-version (2026-07-28) har fjernet dem. Løsningen blev en server, der understøtter både den nye og de ældre versioner, og som testes mod begge versioners officielle skemaer.
 - **Windows' grænse på 260 tegn for stier.** Projektmappen lå så dybt, at `uv sync` installerede `jsonschema` ufuldstændigt uden at fejle. Fejlen viste sig først ved import. Løsning: `UV_PROJECT_ENVIRONMENT` peger på en kort sti.
 - **Global `UV_INDEX_URL`.** Et internt pakkeindeks i miljøet overtrumfede projektets PyPI-indeks og kunne ikke nås.
+- **Ordrebeløbet var for langsomt.** Første udgave beregnede beløbet med en korreleret underforespørgsel pr. ordre. Omsætning pr. år over 50.000 ordrer tog 4,2 sekunder, tæt på tidsgrænsen på 5. Et afledt join med forudberegnede linjesummer tager 0,4 sekunder.
 - **En ustabil test kom med i et commit.** Kommandokæden committede, selvom en tidsfølsom test fejlede, fordi serverens opstartstid talte med i tidsgrænsen. Testen varmer nu serveren op først.
 
 ## Kendte begrænsninger
 
-- Fase 3 til 6 mangler endnu.
+- Fase 4 til 6 mangler endnu.
+- Claude Desktop er sat op som beskrevet i quickstart, men testene bruger SDK'et som klient. Der er endnu ingen GIF.
+- `explain_business_rule` rangerer afsnit efter ordoverlap. Det er forudsigeligt og hurtigt, men forstår ikke omskrivninger, der ikke står i synonymlisten.

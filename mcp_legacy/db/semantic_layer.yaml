@@ -1,0 +1,226 @@
+# Semantisk lag: oversætter ORDRE2004's tabeller, kolonner og koder til forretningsbegreber.
+#
+# Kilden er docs/legacy/systembeskrivelse.md (afsnitsnumre i "regel").
+# SQL-udtryk her er betroet konfiguration. Værdier fra klienten sendes ALTID
+# som parametre ($1, $2, ...). {t} erstattes med tabelaliasset for begrebet.
+#
+# Felttyper: integer, number, money, text, date, boolean, code
+# pii: cpr, telefon eller email. Maskeres for roller uden adgang (roles.py).
+
+version: 1
+
+codes:
+  ordrestatus:
+    title: Ordrestatus
+    regel: "3.1"
+    values:
+      1: Oprettet
+      2: Bekræftet
+      3: Plukket
+      4: Afsendt
+      5: Leveret, afventer fakturering
+      6: Faktureret
+      7: Annulleret
+      8: Returneret
+      9: På hold
+  kundestatus:
+    title: Kundestatus
+    regel: "3.2"
+    values:
+      1: Aktiv
+      2: Spærret
+      3: Ophørt
+  fakturastatus:
+    title: Fakturastatus
+    regel: "3.3"
+    values:
+      0: Kladde
+      1: Udstedt
+      2: Betalt
+      3: Rykket
+      4: Inkasso
+      5: Afskrevet
+  varegruppe:
+    title: Varegruppe
+    regel: "3.4"
+    values:
+      IT1: Computere
+      IT2: Skærme og periferi
+      TLF: Mobil og telefoni
+      KTR: Kontorartikler
+      MOB: Kontormøbler
+      SRV: Service og installation
+      LIC: Software og licenser
+      FRG: Fragt
+  kundetype:
+    title: Kundetype
+    regel: "3.5"
+    values:
+      P: Privat
+      E: Erhverv
+      O: Offentlig
+  fakturatype:
+    title: Fakturatype
+    regel: "2.5"
+    values:
+      F: Faktura
+      K: Kreditnota
+
+entities:
+  kunde:
+    title: Kunde
+    description: >-
+      Kunder fra kundestamdata (KUNDE_MST). Samme kunde kan findes flere gange
+      (dubletter med samme CPR/CVR, se regel 4.6). Slettede kunder er med, så
+      filtrér på slettet = false for kundelister (regel 4.5).
+    source: kunde_mst
+    key: kundenummer
+    default_fields: [kundenummer, navn, kundetype, by, status, slettet]
+    fields:
+      kundenummer: {sql: "{t}.knr", type: integer, title: Kundenummer}
+      navn: {sql: "btrim(regexp_replace({t}.knavn, '\\s+', ' ', 'g'))", type: text, title: Navn, description: "Navn med overflødige mellemrum fjernet"}
+      kundetype: {sql: "{t}.ktype", type: code, codes: kundetype, title: Kundetype}
+      cpr_nummer: {sql: "{t}.cprnr", type: text, pii: cpr, title: CPR-nummer, description: "Kun privatkunder"}
+      cvr_nummer: {sql: "{t}.cvrnr", type: text, title: CVR-nummer, description: "Kun erhverv og offentlige"}
+      adresse: {sql: "{t}.adr1", type: text, title: Adresse}
+      postnummer: {sql: "{t}.postnr", type: text, title: Postnummer}
+      by: {sql: "{t}.bynavn", type: text, title: By}
+      telefon: {sql: "{t}.tlf", type: text, pii: telefon, title: Telefon, description: "Fritekst i varierende format"}
+      email: {sql: "{t}.email", type: text, pii: email, title: E-mail}
+      oprettet_dato: {sql: "to_date(nullif({t}.oprdt, '00000000'), 'YYYYMMDD')", type: date, title: Oprettet}
+      slettet: {sql: "coalesce({t}.slettet = 'J', false)", type: boolean, title: Slettet, regel: "4.5", description: "Sand når SLETTET = 'J'. NULL og 'N' betyder ikke slettet"}
+      erstattet_af_kundenummer: {sql: "{t}.knr_erst", type: integer, title: Erstattet af, regel: "4.6", description: "Udfyldt på gamle dubletter fra 2011"}
+      kreditmaksimum: {sql: "{t}.kred_max", type: money, title: Kreditmaksimum, regel: "4.9", description: "Tom betyder ingen kredit"}
+      saelgerkode: {sql: "{t}.slgkd", type: integer, title: Nuværende sælger}
+      status: {sql: "{t}.stat_kd", type: code, codes: kundestatus, title: Kundestatus}
+
+  ordre:
+    title: Ordre
+    description: >-
+      Ordrehoveder (ORD_HDR). Beløbet beregnes fra ordrelinjerne uden dubletter
+      (regel 4.2). TOTBEL bruges ikke (regel 4.3). Åben = status 1, 2, 3 eller 9 (regel 4.1).
+    source: ord_hdr
+    key: ordrenummer
+    default_fields: [ordrenummer, kundenummer, ordredato, status, beloeb_ex_moms]
+    fields:
+      ordrenummer: {sql: "{t}.onr", type: integer, title: Ordrenummer}
+      kundenummer: {sql: "{t}.knr", type: integer, title: Kundenummer}
+      ordredato:
+        sql: >-
+          CASE WHEN {t}.odat ~ '^\d{8}$' AND {t}.odat <> '00000000' THEN to_date({t}.odat, 'YYYYMMDD')
+               WHEN {t}.odat ~ '^\d{2}-\d{2}-\d{4}$' THEN to_date({t}.odat, 'DD-MM-YYYY') END
+        type: date
+        title: Ordredato
+        regel: "4.4"
+        description: "Tom, hvis datoen er ukendt ('00000000')"
+      ordre_aar:
+        sql: >-
+          extract(year FROM CASE WHEN {t}.odat ~ '^\d{8}$' AND {t}.odat <> '00000000' THEN to_date({t}.odat, 'YYYYMMDD')
+               WHEN {t}.odat ~ '^\d{2}-\d{2}-\d{4}$' THEN to_date({t}.odat, 'DD-MM-YYYY') END)::int
+        type: integer
+        title: Ordreår
+        regel: "4.4"
+        description: "Til gruppering pr. år. Tom ved ukendt dato"
+      ordre_maaned:
+        sql: >-
+          to_char(CASE WHEN {t}.odat ~ '^\d{8}$' AND {t}.odat <> '00000000' THEN to_date({t}.odat, 'YYYYMMDD')
+               WHEN {t}.odat ~ '^\d{2}-\d{2}-\d{4}$' THEN to_date({t}.odat, 'DD-MM-YYYY') END, 'YYYY-MM')
+        type: text
+        title: Ordremåned
+        regel: "4.4"
+        description: "ÅÅÅÅ-MM, til gruppering pr. måned"
+      leveringsdato: {sql: "to_date(nullif({t}.ldat, '00000000'), 'YYYYMMDD')", type: date, title: Leveringsdato}
+      status: {sql: "{t}.stat_kd", type: code, codes: ordrestatus, title: Ordrestatus}
+      er_aaben: {sql: "({t}.stat_kd IN (1, 2, 3, 9))", type: boolean, title: Åben ordre, regel: "4.1"}
+      beloeb_ex_moms:
+        sql: "coalesce(round({linjesum}.beloeb, 2), 0)"
+        type: money
+        title: Beløb ekskl. moms
+        regel: "4.2"
+        description: "Beregnet fra ordrelinjerne: antal x stykpris (øre/100) x (1 - rabat), uden dublerede linjer"
+      beloeb_inkl_moms:
+        sql: "coalesce(round({linjesum}.beloeb * 1.25, 2), 0)"
+        type: money
+        title: Beløb inkl. moms
+        regel: "4.2"
+      saelgerkode: {sql: "{t}.slgkd", type: integer, title: Sælger på ordren, regel: "4.11"}
+      bemaerkning: {sql: "{t}.bem", type: text, title: Bemærkning, freetext: true}
+    relations:
+      kunde: {entity: kunde, local: knr, remote: knr}
+    # Afledte tabeller joines kun på, når et felt bruger dem ({linjesum}).
+    # Ét forudberegnet join er ca. 10 gange hurtigere end en korreleret
+    # underforespørgsel pr. ordre.
+    derived:
+      linjesum:
+        sql: >-
+          (SELECT d.onr, sum(d.ant * d.stk_pris / 100.0 * (1 - coalesce(d.rab_pct, 0) / 100.0)) AS beloeb
+             FROM (SELECT DISTINCT ON (onr, linnr) onr, ant, stk_pris, rab_pct FROM ord_lin ORDER BY onr, linnr) d
+            GROUP BY d.onr)
+        local: onr
+        remote: onr
+
+  ordrelinje:
+    title: Ordrelinje
+    description: >-
+      Ordrelinjer (ORD_LIN) uden dubletterne fra konverteringen i 2011 (regel 4.2).
+      Priser er omregnet fra øre til kroner.
+    source: "(SELECT DISTINCT ON (onr, linnr) * FROM ord_lin ORDER BY onr, linnr)"
+    base_table: ord_lin
+    key: [ordrenummer, linjenummer]
+    default_fields: [ordrenummer, linjenummer, varenummer, antal, stykpris, linjebeloeb]
+    fields:
+      ordrenummer: {sql: "{t}.onr", type: integer, title: Ordrenummer}
+      linjenummer: {sql: "{t}.linnr", type: integer, title: Linjenummer}
+      varenummer: {sql: "{t}.vnr", type: text, title: Varenummer}
+      antal: {sql: "{t}.ant", type: number, title: Antal}
+      stykpris: {sql: "round({t}.stk_pris / 100.0, 2)", type: money, title: Stykpris ekskl. moms, description: "I kroner (gemt i øre)"}
+      rabat_pct: {sql: "coalesce({t}.rab_pct, 0)", type: number, title: Rabat i procent}
+      linjebeloeb: {sql: "round({t}.ant * {t}.stk_pris / 100.0 * (1 - coalesce({t}.rab_pct, 0) / 100.0), 2)", type: money, title: Linjebeløb ekskl. moms}
+    relations:
+      ordre: {entity: ordre, local: onr, remote: onr}
+      vare: {entity: vare, local: vnr, remote: vnr}
+
+  vare:
+    title: Vare
+    description: Varer (VARE_TAB). Priser i kroner ekskl. moms.
+    source: vare_tab
+    key: varenummer
+    default_fields: [varenummer, tekst, varegruppe, listepris, udgaaet]
+    fields:
+      varenummer: {sql: "{t}.vnr", type: text, title: Varenummer}
+      tekst: {sql: "{t}.vtxt", type: text, title: Varetekst}
+      varegruppe: {sql: "{t}.vgrp", type: code, codes: varegruppe, title: Varegruppe}
+      kostpris: {sql: "{t}.kostpris", type: money, title: Kostpris}
+      listepris: {sql: "{t}.listepris", type: money, title: Listepris}
+      udgaaet: {sql: "coalesce({t}.udgaaet = 'J', false)", type: boolean, title: Udgået}
+
+  faktura:
+    title: Faktura
+    description: >-
+      Fakturaer og kreditnotaer (FAKT_X). Omsætning = summen af beløb ekskl. moms
+      efter fakturadato, hvor kreditnotaer er negative (regel 4.7).
+    source: fakt_x
+    key: fakturanummer
+    default_fields: [fakturanummer, ordrenummer, kundenummer, type, fakturadato, beloeb_ex_moms, status]
+    fields:
+      fakturanummer: {sql: "{t}.fnr", type: integer, title: Fakturanummer}
+      ordrenummer: {sql: "{t}.onr", type: integer, title: Ordrenummer}
+      kundenummer: {sql: "{t}.knr", type: integer, title: Kundenummer}
+      type: {sql: "{t}.ftype", type: code, codes: fakturatype, title: Type}
+      fakturadato: {sql: "to_date({t}.fdat, 'YYYYMMDD')", type: date, title: Fakturadato}
+      faktura_aar: {sql: "substr({t}.fdat, 1, 4)::int", type: integer, title: Fakturaår, regel: "4.7", description: "Til omsætning pr. år"}
+      faktura_maaned: {sql: "substr({t}.fdat, 1, 4) || '-' || substr({t}.fdat, 5, 2)", type: text, title: Fakturamåned, regel: "4.7", description: "ÅÅÅÅ-MM"}
+      forfaldsdato: {sql: "to_date({t}.forf_dt, 'YYYYMMDD')", type: date, title: Forfaldsdato}
+      betalingsdato: {sql: "to_date({t}.betalt_dt, 'YYYYMMDD')", type: date, title: Betalingsdato}
+      beloeb_ex_moms: {sql: "{t}.bel_ex", type: money, title: Beløb ekskl. moms}
+      moms: {sql: "{t}.moms", type: money, title: Moms}
+      status: {sql: "{t}.stat_kd", type: code, codes: fakturastatus, title: Fakturastatus}
+      er_betalt: {sql: "({t}.betalt_dt IS NOT NULL)", type: boolean, title: Betalt}
+      er_forfalden:
+        sql: "({t}.ftype = 'F' AND {t}.betalt_dt IS NULL AND {t}.stat_kd IN (1, 3, 4) AND to_date({t}.forf_dt, 'YYYYMMDD') < current_date)"
+        type: boolean
+        title: Forfalden
+        regel: "4.8"
+    relations:
+      kunde: {entity: kunde, local: knr, remote: knr}
+      ordre: {entity: ordre, local: onr, remote: onr}
