@@ -69,3 +69,24 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 - [ ] Fase 4, sikkerhed
 - [ ] Fase 5, streamable HTTP og auth
 - [ ] Fase 6, evaluering
+
+## Resultater
+
+> **Ikke målt endnu.** Tabellen udfyldes i fase 6 med målte tal. Indtil da står der ingen tal, heller ikke eksempeltal.
+
+| Design | Korrekte svar (af 40) | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål |
+|---|---|---|---|
+| Kun `run_sql` | ikke målt | ikke målt | ikke målt |
+| Kun `query_entity` + semantisk lag | ikke målt | ikke målt | ikke målt |
+| Begge | ikke målt | ikke målt | ikke målt |
+
+## Hvad gik galt
+
+- **Specifikationen havde flyttet sig.** Projektbeskrivelsen bad om `initialize`, `ping` og HTTP-sessioner, men den aktuelle MCP-version (2026-07-28) har fjernet dem. Løsningen blev en server, der understøtter både den nye og de ældre versioner, og som testes mod begge versioners officielle skemaer.
+- **Windows' grænse på 260 tegn for stier.** Projektmappen lå så dybt, at `uv sync` installerede `jsonschema` ufuldstændigt uden at fejle. Fejlen viste sig først ved import. Løsning: `UV_PROJECT_ENVIRONMENT` peger på en kort sti.
+- **Global `UV_INDEX_URL`.** Et internt pakkeindeks i miljøet overtrumfede projektets PyPI-indeks og kunne ikke nås.
+- **En ustabil test kom med i et commit.** Kommandokæden committede, selvom en tidsfølsom test fejlede, fordi serverens opstartstid talte med i tidsgrænsen. Testen varmer nu serveren op først.
+
+## Kendte begrænsninger
+
+- Fase 3 til 6 mangler endnu.

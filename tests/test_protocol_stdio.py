@@ -205,6 +205,8 @@ def test_cancellation_suppresses_response(server):
 
 
 def test_requests_run_concurrently(server):
+    # Varm serveren op først, så opstartstiden ikke tæller med i tidsgrænsen.
+    server.request(modern_request("warmup", "server/discover"))
     server.send(modern_request("slow", "tools/call", {"name": "sleep", "arguments": {"seconds": 2}}))
     fast = server.request(modern_request("fast", "server/discover"), timeout=1.5)
     assert fast["id"] == "fast"
