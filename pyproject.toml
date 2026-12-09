@@ -1,0 +1,50 @@
+[project]
+name = "mcp-legacy-bridge"
+version = "0.1.0"
+description = "MCP-server bygget fra bunden, der giver en LLM sikker læseadgang til en legacy-ordredatabase"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "asyncpg>=0.30",
+    "sqlglot>=27",
+    "starlette>=0.47",
+    "uvicorn>=0.35",
+    "pyyaml>=6",
+    "pyjwt[crypto]>=2.10",
+    "httpx>=0.28",
+    "jsonschema>=4.23",
+]
+
+[project.scripts]
+mcp-legacy = "mcp_legacy.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=1.0",
+    "mcp>=1.20",
+    "faker>=37",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["mcp_legacy"]
+
+# Projektet henter pakker fra det offentlige PyPI. Bemærk: en global
+# UV_INDEX_URL i miljøet vinder over denne indstilling, se README.
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]
+markers = [
+    "db: kræver at legacy-databasen kører (docker compose up)",
+]
