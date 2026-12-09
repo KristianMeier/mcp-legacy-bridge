@@ -1,0 +1,41 @@
+# Legacy-databasen med syntetiske data.
+#   docker compose up -d        starter Postgres og fylder data i (seed-tjenesten)
+#   docker compose wait seed    venter, til data er indlæst
+# Adgangskoder kommer fra .env (se .env.example).
+
+name: mcp-legacy-bridge
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: legacy
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Sæt POSTGRES_PASSWORD i .env}
+      MCP_READER_PASSWORD: ${MCP_READER_PASSWORD:?Sæt MCP_READER_PASSWORD i .env}
+    ports:
+      - "127.0.0.1:${LEGACY_DB_PORT:-54329}:5432"
+    volumes:
+      - ./legacy_db/init:/docker-entrypoint-initdb.d:ro
+      - legacy-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d legacy"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  seed:
+    build:
+      context: ./legacy_db
+      dockerfile: Dockerfile.seed
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      LEGACY_DB_HOST: db
+      LEGACY_DB_PORT: "5432"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+volumes:
+  legacy-data:

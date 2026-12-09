@@ -2,13 +2,16 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 1 af 6 (protokollen) er færdig.
+> Status: fase 2 af 6 (legacy-databasen) er færdig.
 
 ## Quickstart
 
-Kræver Python 3.12 og [uv](https://docs.astral.sh/uv/).
+Kræver Python 3.12, [uv](https://docs.astral.sh/uv/) og Docker.
 
 ```powershell
+Copy-Item .env.example .env   # og skift adgangskoderne
+docker compose up -d          # Postgres + syntetiske data
+docker compose wait seed      # venter, til data er indlæst
 uv sync
 uv run pytest
 ```
@@ -48,7 +51,20 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 ## Faser
 
 - [x] **Fase 1, protokollen:** JSON-RPC 2.0 med fejlkoder og batch, livscyklus for begge generationer, `server/discover`, `ping`, tools, resources, prompts, paginering, annullering og stdio-transport. SDK'et og MCP Inspector kan forbinde og kalde ekko-værktøjet.
-- [ ] Fase 2, legacy-database
+- [x] **Fase 2, legacy-database:** Postgres i Docker med ORDRE2004-skemaet (`KUNDE_MST`, `ORD_HDR`, `ORD_LIN`, `VARE_TAB`, `FAKT_X`, `KODE_TAB`). 5.000 kunder og 50.000 ordrer genereret med `faker` (`da_DK`). Data har kryptiske kolonnenavne, statuskoder som tal, datoer som tekst i to formater, beløb i øre, ingen fremmednøgler, dubletter af kunder og ordrelinjer, NULL-værdier og en ufuldstændig kodetabel. Reglerne står kun i [systembeskrivelsen](docs/legacy/systembeskrivelse.md). Serveren forbinder som `mcp_reader`, der kun har `SELECT` og read-only-transaktioner.
+
+## Legacy-databasen
+
+| Tabel | Indhold | Faldgruber |
+|---|---|---|
+| `KUNDE_MST` | Kunder | `SLETTET` er `J`, `N` eller NULL. Dubletter med samme CPR/CVR. `KNR_ERST` findes kun fra 2011. |
+| `ORD_HDR` | Ordrehoveder | `ODAT` er `DD-MM-ÅÅÅÅ` før 2006 og `ÅÅÅÅMMDD` efter, `00000000` er ukendt. `TOTBEL` er upålidelig. |
+| `ORD_LIN` | Ordrelinjer | Pris i øre. Dublerede linjer fra 2011. Ingen primærnøgle. |
+| `VARE_TAB` | Varer | Varegruppe som kode på tre tegn. |
+| `FAKT_X` | Fakturaer og kreditnotaer | Kreditnotaer har negativt beløb. |
+| `KODE_TAB` | Kodetekster | Mangler ordrestatus 9 og fakturastatus 5. |
+
+Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mails bruger kun de reserverede domæner `example.com`, `example.net` og `example.org`. Generatoren er deterministisk (seed 2004, referencedato 1. december 2026).
 - [ ] Fase 3, semantisk lag og værktøjer
 - [ ] Fase 4, sikkerhed
 - [ ] Fase 5, streamable HTTP og auth
