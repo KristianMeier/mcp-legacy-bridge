@@ -174,6 +174,7 @@ class BusinessService:
                 self.layer.tables_for_role(role),
                 self.layer.restricted_columns(),
                 self.settings.max_rows,
+                known_tables=self.layer.all_tables(),
             )
         except SqlGuardError as exc:
             raise ToolError(f"SQL afvist: {exc}", sql=sql, denied=True) from None

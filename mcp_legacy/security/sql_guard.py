@@ -39,7 +39,7 @@ ALLOWED_ANONYMOUS = frozenset(
 )
 
 # Afvises altid, også hvis sqlglot kender dem som en bestemt type.
-DENIED_PREFIXES = ("pg_", "lo_", "dblink", "txid_", "set_config", "current_setting", "query_to_xml",
+DENIED_PREFIXES: tuple[str, ...] = ("pg_", "lo_", "dblink", "txid_", "set_config", "current_setting", "query_to_xml",
                    "table_to_xml", "cursor_to_xml", "xpath", "row_to_json", "to_json", "to_jsonb",
                    "json_populate", "jsonb_populate", "has_", "inet_", "version", "nextval", "setval", "currval")
 
@@ -66,14 +66,28 @@ class GuardedSql:
     tables: list[str]
 
 
-def _function_name(node: exp.Func) -> str:
+def _function_names(node: exp.Func) -> set[str]:
+    """Alle navne, en funktion kan kendes på: sqlglot's typenavn og navnet i den SQL, der køres."""
     if isinstance(node, exp.Anonymous):
-        return str(node.name).lower()
-    return node.sql_name().lower()
+        return {str(node.name).lower()}
+    rendered = node.sql(dialect="postgres").split("(", 1)[0].strip().lower()
+    return {node.sql_name().lower(), rendered, type(node).__name__.lower()}
 
 
-def check_sql(sql: str, role: Role, allowed_tables: set[str], restricted_columns: dict[str, dict[str, str]], max_rows: int) -> GuardedSql:
-    """Validér SQL. Kaster SqlGuardError med en forklaring, modellen kan rette sig efter."""
+def check_sql(
+    sql: str,
+    role: Role,
+    allowed_tables: set[str],
+    restricted_columns: dict[str, dict[str, str]],
+    max_rows: int,
+    known_tables: set[str] = frozenset(),
+) -> GuardedSql:
+    """Validér SQL. Kaster SqlGuardError med en forklaring, modellen kan rette sig efter.
+
+    ``allowed_tables`` er rollens tabeller. ``known_tables`` er alle tabeller i
+    databasens public-skema; de bruges til at forhindre, at en CTE skygger for en.
+    """
+    known_tables = set(known_tables) | set(allowed_tables)
     if not isinstance(sql, str) or not sql.strip():
         raise SqlGuardError("SQL mangler")
     if len(sql) > MAX_SQL_LENGTH:
@@ -111,8 +125,18 @@ def check_sql(sql: str, role: Role, allowed_tables: set[str], restricted_columns
             if node.args.get("locks"):
                 raise SqlGuardError("FOR UPDATE/SHARE er ikke tilladt")
 
-    # CTE-navne må bruges som tabeller.
-    cte_names = {cte.alias_or_name.lower() for cte in tree.find_all(exp.CTE)}
+    # CTE-navne må bruges som tabeller, men de må ikke skygge for rigtige tabeller.
+    # I en ikke-rekursiv CTE peger navnet inde i CTE'ens egen krop på den rigtige
+    # tabel: "WITH fakt_x AS (SELECT * FROM fakt_x) ..." læser altså fakt_x. Og en
+    # CTE i en underforespørgsel er ikke synlig udenfor. Derfor afvises CTE-navne,
+    # der findes som tabeller i public (alle legacy-tabeller) eller i pg_catalog
+    # (alle navne der starter med pg_). Så kan et CTE-navn kun pege på CTE'en.
+    cte_names = set()
+    for cte in tree.find_all(exp.CTE):
+        cname = cte.alias_or_name.lower()
+        if cname in known_tables or cname.startswith("pg_"):
+            raise SqlGuardError(f"CTE-navnet '{cname}' er også navnet på en tabel. Vælg et andet navn")
+        cte_names.add(cname)
 
     tables: list[str] = []
     scope_names: set[str] = set()
@@ -141,11 +165,12 @@ def check_sql(sql: str, role: Role, allowed_tables: set[str], restricted_columns
     }
 
     for func in tree.find_all(exp.Func):
-        fname = _function_name(func)
-        if any(fname.startswith(p) for p in DENIED_PREFIXES):
-            raise SqlGuardError(f"Funktionen {fname} er ikke tilladt")
-        if isinstance(func, exp.Anonymous) and fname not in ALLOWED_ANONYMOUS:
-            raise SqlGuardError(f"Funktionen {fname} er ikke på listen over tilladte funktioner")
+        names = _function_names(func)
+        denied = sorted(n for n in names if n.startswith(DENIED_PREFIXES))
+        if denied:
+            raise SqlGuardError(f"Funktionen {denied[0]} er ikke tilladt")
+        if isinstance(func, exp.Anonymous) and not names <= ALLOWED_ANONYMOUS:
+            raise SqlGuardError(f"Funktionen {min(names)} er ikke på listen over tilladte funktioner")
 
     for col in tree.find_all(exp.Column):
         cname = col.name.lower()
@@ -169,7 +194,6 @@ def check_sql(sql: str, role: Role, allowed_tables: set[str], restricted_columns
     normalized = tree.sql(dialect="postgres")
     executable = f"SELECT * FROM ({normalized}) AS guarded_query LIMIT {max_rows + 1}"
     return GuardedSql(original=sql, normalized=normalized, executable=executable, tables=sorted(set(tables)))
-
 
 
 def _describe(category: str) -> str:

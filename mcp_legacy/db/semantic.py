@@ -218,6 +218,9 @@ class SemanticLayer:
                         out.setdefault(ent.base_table, {})[col] = category
         return out
 
+    def all_tables(self) -> set[str]:
+        return {e.base_table for e in self.entities.values()} | {"kode_tab"}
+
     def tables_for_role(self, role: Role) -> set[str]:
         tables = {e.base_table for e in self.visible_entities(role)}
         tables.add("kode_tab")  # kodetekster er ikke følsomme

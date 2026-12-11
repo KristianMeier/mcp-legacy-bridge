@@ -2,7 +2,7 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 3 af 6 (semantisk lag og værktøjer) er færdig.
+> Status: fase 4 af 6 (sikkerhed) er færdig.
 
 ## Quickstart
 
@@ -71,6 +71,7 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 ## Faser
 
 - [x] **Fase 1, protokollen:** JSON-RPC 2.0 med fejlkoder og batch, livscyklus for begge generationer, `server/discover`, `ping`, tools, resources, prompts, paginering, annullering og stdio-transport. SDK'et og MCP Inspector kan forbinde og kalde ekko-værktøjet.
+- [x] **Fase 4, sikkerhed:** Se [Sikkerhedsmodel](#sikkerhedsmodel). 130 tests for injektion, omgåelse, roller, PII og revisionslog.
 - [x] **Fase 3, semantisk lag og værktøjer:** Se [Værktøjer](#værktøjer). Verificeret med SDK'et som klient. Claude Desktop er ikke testet automatisk, se kendte begrænsninger.
 - [x] **Fase 2, legacy-database:** Postgres i Docker med ORDRE2004-skemaet (`KUNDE_MST`, `ORD_HDR`, `ORD_LIN`, `VARE_TAB`, `FAKT_X`, `KODE_TAB`). 5.000 kunder og 50.000 ordrer genereret med `faker` (`da_DK`). Data har kryptiske kolonnenavne, statuskoder som tal, datoer som tekst i to formater, beløb i øre, ingen fremmednøgler, dubletter af kunder og ordrelinjer, NULL-værdier og en ufuldstændig kodetabel. Reglerne står kun i [systembeskrivelsen](docs/legacy/systembeskrivelse.md). Serveren forbinder som `mcp_reader`, der kun har `SELECT` og read-only-transaktioner.
 
@@ -100,6 +101,22 @@ Hovedspørgsmålet fra fase 3, "Hvilke 5 kunder har flest åbne ordrer over 10.0
 
 Svaret er kunde 16568 (19 ordrer), 14279 (8), 14950 (7), 10814 (4) og 17192 (4). En test sammenligner med en uafhængig facit skrevet direkte i SQL, både i processen og gennem SDK'et over stdio.
 
+## Sikkerhedsmodel
+
+Forsvar i lag. Hvert lag skal holde alene, og hvert lag har sine egne tests i [test_security.py](tests/test_security.py).
+
+| Lag | Hvad det sikrer |
+|---|---|
+| Rolle | Rollen kommer fra miljøet (stdio) eller tokenet (HTTP), aldrig fra klientens selvrapporterede info. Ukendt rolle afvises. Uden konfiguration bruges den mindst privilegerede rolle, `support`. |
+| Værktøjsadgang | Værktøjer, rollen ikke må bruge, findes ikke for den: de vises ikke i `tools/list`, og et kald giver "Unknown tool". Forsøget logges som `denied`. |
+| Begreber | `support` ser kunde, ordre, ordrelinje og vare. `finance` ser også faktura. `analyst` ser alt og er den eneste med `run_sql`. |
+| `query_entity` | SQL bygges kun af fragmenter fra det semantiske lag. Felter, operatorer, aggregater og aliasser valideres mod positivlister. Alle værdier er parametre. |
+| SQL-vagt (`run_sql`) | sqlglot parser forespørgslen. Den skal være én SELECT uden kommentarer, kun mod rollens tabeller og kun med godkendte funktioner. CTE'er må ikke skygge for tabeller, og PII-kolonner, fritekst, `SELECT *` og hele rækker afvises. Den normaliserede SQL køres, ikke klientens tekst. |
+| LIMIT og tidsgrænse | Forespørgslen pakkes ind i `SELECT * FROM (...) LIMIT n`, og `SET LOCAL statement_timeout` sættes i hver transaktion. |
+| PII | CPR, telefon og e-mail maskeres efter rolle: `support` ser telefon og e-mail, `finance` ser også CPR, og `analyst` ser ingen. Maskerede felter kan vises, men ikke bruges til filtrering, gruppering, sortering eller aggregering, så man ikke kan gætte værdien. Fritekst skannes for CPR-, e-mail- og telefonmønstre. |
+| Database | Serveren forbinder som `mcp_reader` med kun `SELECT`, `default_transaction_read_only = on` og read-only-transaktioner. Testene kører skrivninger direkte uden om vagten og forventer, at de fejler. |
+| Revisionslog | Hvert værktøjskald skrives som én JSON-linje: hvem, rolle, transport, værktøj, argumenter, udfald (`ok`, `denied`, `tool_error` ...), SQL, antal rækker og varighed. |
+
 ## Legacy-databasen
 
 | Tabel | Indhold | Faldgruber |
@@ -112,7 +129,6 @@ Svaret er kunde 16568 (19 ordrer), 14279 (8), 14950 (7), 10814 (4) og 17192 (4).
 | `KODE_TAB` | Kodetekster | Mangler ordrestatus 9 og fakturastatus 5. |
 
 Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mails bruger kun de reserverede domæner `example.com`, `example.net` og `example.org`. Generatoren er deterministisk (seed 2004, referencedato 1. december 2026).
-- [ ] Fase 4, sikkerhed
 - [ ] Fase 5, streamable HTTP og auth
 - [ ] Fase 6, evaluering
 
@@ -132,10 +148,15 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 - **Windows' grænse på 260 tegn for stier.** Projektmappen lå så dybt, at `uv sync` installerede `jsonschema` ufuldstændigt uden at fejle. Fejlen viste sig først ved import. Løsning: `UV_PROJECT_ENVIRONMENT` peger på en kort sti.
 - **Global `UV_INDEX_URL`.** Et internt pakkeindeks i miljøet overtrumfede projektets PyPI-indeks og kunne ikke nås.
 - **Ordrebeløbet var for langsomt.** Første udgave beregnede beløbet med en korreleret underforespørgsel pr. ordre. Omsætning pr. år over 50.000 ordrer tog 4,2 sekunder, tæt på tidsgrænsen på 5. Et afledt join med forudberegnede linjesummer tager 0,4 sekunder.
+- **SQL-vagten havde et hul, som testene fandt.** CTE-navne blev godkendt som tabeller. Men i Postgres peger navnet inde i en ikke-rekursiv CTE's egen krop på den rigtige tabel, så `WITH fakt_x AS (SELECT * FROM fakt_x) ...` gav support-rollen adgang til fakturaer. Nu afvises CTE-navne, der også er tabelnavne eller starter med `pg_`.
+- **`version()` slap igennem.** sqlglot kender den som en bestemt nodetype og ikke som en ukendt funktion, så positivlisten for ukendte funktioner greb ikke. Nu tjekkes alle navne, en funktion kan have, mod spærrelisten.
 - **En ustabil test kom med i et commit.** Kommandokæden committede, selvom en tidsfølsom test fejlede, fordi serverens opstartstid talte med i tidsgrænsen. Testen varmer nu serveren op først.
 
 ## Kendte begrænsninger
 
-- Fase 4 til 6 mangler endnu.
+- Fase 5 og 6 mangler endnu.
+- SQL-vagten er en positivliste over funktioner. En legitim analyse, der bruger en funktion uden for listen, bliver afvist og skal skrives om, eller listen skal udvides.
+- `run_sql` kan ikke læse `SELECT *` fra `ORD_HDR`, fordi bemærkningsfeltet er fritekst. Kolonnerne skal skrives ud.
+- Revisionsloggen gemmer argumenterne uændret. En finance-bruger, der slår et CPR-nummer op, efterlader det i loggen. Det er bevidst, for loggen er et sikkerhedsspor, men loggen skal derfor beskyttes som persondata.
 - Claude Desktop er sat op som beskrevet i quickstart, men testene bruger SDK'et som klient. Der er endnu ingen GIF.
 - `explain_business_rule` rangerer afsnit efter ordoverlap. Det er forudsigeligt og hurtigt, men forstår ikke omskrivninger, der ikke står i synonymlisten.
