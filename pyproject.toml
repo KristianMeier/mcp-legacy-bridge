@@ -28,6 +28,10 @@ dev = [
 eval = [
     "anthropic>=2.20.0",
 ]
+# Læringssiden. Resten (starlette, uvicorn, httpx) er allerede med ovenfor.
+web = [
+    "anthropic>=2.20.0",
+]
 
 [build-system]
 requires = ["hatchling"]

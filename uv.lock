@@ -395,6 +395,9 @@ dev = [
 eval = [
     { name = "anthropic" },
 ]
+web = [
+    { name = "anthropic" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -416,6 +419,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=1.0" },
 ]
 eval = [{ name = "anthropic", specifier = ">=2.20.0" }]
+web = [{ name = "anthropic", specifier = ">=2.20.0" }]
 
 [[package]]
 name = "mcp-types"

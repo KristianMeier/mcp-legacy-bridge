@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="da">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sådan taler en AI med en database fra 2004</title>
+  <meta name="description" content="En læringsside, der viser en MCP-server trin for trin mod en rigtig database med opdigtede data.">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="main.js"></script>
+</head>
+<body>
+<a class="skip" href="#vejen">Spring til gennemgangen</a>
+
+<header class="desk">
+  <nav aria-label="Sidens dele">
+    <a href="#vejen">Et spørgsmål</a>
+    <a href="#adgang">Adgang</a>
+    <a href="#sikkerhed">Sikkerhed</a>
+    <a href="#log">Log</a>
+    <a href="#chat">Spørg selv</a>
+    <a href="#ord">Ordbog</a>
+  </nav>
+  <h1>Spørg en database fra 2004 på almindeligt dansk</h1>
+  <p class="lead">En AI kan ikke bare læse et gammelt ordresystem. Koder, datoer og priser betyder noget andet, end de ligner. Dette projekt er oversætteren imellem. Klik på en ordre, og se forskellen.</p>
+
+  <div class="hero">
+    <section class="win" aria-label="Databasen, som den ser ud">
+      <h2 class="win-title">ORDRE2004 - [ORD_HDR : Tabel]</h2>
+      <div class="win-body"><table class="grid" id="raw-orders"><caption class="sr">Rå ordrer fra databasen</caption><thead></thead><tbody></tbody></table></div>
+      <div class="win-title sub" id="lines-title">ORD_LIN : Tabel</div>
+      <div class="win-body short"><table class="grid" id="raw-lines"><caption class="sr">Rå ordrelinjer</caption><thead></thead><tbody></tbody></table></div>
+      <p class="win-status" id="raw-status">Henter ordrer ...</p>
+    </section>
+    <section class="slip" id="slip" aria-live="polite" aria-label="Ordren, som AI'en får den">
+      <p>Ordren bliver vist her, når databasen har svaret.</p>
+    </section>
+  </div>
+</header>
+
+<main>
+  <section id="vejen" class="part">
+    <h2>Følg et spørgsmål hele vejen</h2>
+    <p class="intro">Vælg et spørgsmål, og gå et trin frem ad gangen. Claudes valg er skrevet på forhånd her, så det er gratis at prøve. Serveren, databasen og tallene er ægte.</p>
+    <div class="choices" id="demo-choices" role="group" aria-label="Vælg et spørgsmål"></div>
+    <ol class="route" id="route" aria-live="polite"></ol>
+    <div class="actions" id="route-actions" hidden>
+      <button type="button" class="primary" id="next-step">Næste trin</button>
+      <button type="button" id="all-steps">Vis alle trin</button>
+    </div>
+    <div id="versus"></div>
+  </section>
+
+  <section id="adgang" class="part">
+    <h2>Tre medarbejdere ser tre forskellige svar</h2>
+    <p class="intro">Alle spørger om den samme kunde. Serveren kender deres rolle fra nøglen, de bruger, og skjuler det, de ikke må se. AI'en får aldrig de skjulte tal, så den kan heller ikke komme til at røbe dem.</p>
+    <button type="button" class="primary" id="load-roles">Slå kunde 10130 op med alle tre nøgler</button>
+    <div class="scroll"><table class="roles" id="roles" hidden></table></div>
+    <p class="note">Kunden er opdigtet. CPR-nummeret består med vilje ikke den kontrol, som rigtige numre er lavet efter.</p>
+  </section>
+
+  <section id="sikkerhed" class="part">
+    <h2>Prøv at komme forbi sikkerheden</h2>
+    <p class="intro">En AI kan tage fejl eller blive narret. Derfor stoler serveren ikke på den. Hvert kald bliver tjekket, også når det ser uskyldigt ud.</p>
+    <div class="try">
+      <div>
+        <ul class="attacks" id="attacks"></ul>
+        <form id="sql-form">
+          <label for="sql">Eller skriv din egen SQL som analytiker</label>
+          <textarea id="sql" rows="4" maxlength="5000" spellcheck="false">SELECT stat_kd, count(*) AS antal FROM ord_hdr GROUP BY stat_kd ORDER BY stat_kd</textarea>
+          <button type="submit">Kør SQL</button>
+        </form>
+      </div>
+      <div class="copy" id="verdict" aria-live="polite"><p>Vælg et forsøg. Så står serverens svar her.</p></div>
+    </div>
+  </section>
+
+  <section id="log" class="part">
+    <h2>Alt bliver skrevet ned</h2>
+    <p class="intro">Serveren gemmer hvert kald, også dem den afviser. Her er de seneste kald fra denne side.</p>
+    <div class="scroll"><table class="log" id="log-table"></table></div>
+    <button type="button" id="refresh-log">Opdatér loggen</button>
+  </section>
+
+  <section id="chat" class="part">
+    <h2>Spørg selv</h2>
+    <p class="intro" id="chat-intro">Her vælger Claude selv, hvilke værktøjer den vil bruge. Du kan se hvert kald undervejs.</p>
+    <div id="chat-off" class="off" hidden>
+      <p>Chatten er slukket, fordi der ikke er en API-nøgle. Alt andet på siden virker uden. Sådan tænder du den:</p>
+      <ol>
+        <li>Lav en nøgle på console.anthropic.com. Hvert spørgsmål koster lidt.</li>
+        <li>Skriv nøglen efter <code>ANTHROPIC_API_KEY=</code> i filen <code>.env</code> i projektets mappe.</li>
+        <li>Kør <code>docker compose up -d web</code>, og genindlæs siden.</li>
+      </ol>
+    </div>
+    <div id="chat-on" hidden>
+      <div class="talk" id="talk" aria-live="polite"></div>
+      <form id="chat-form">
+        <label for="chat-role">Spørg som</label>
+        <select id="chat-role">
+          <option value="analyst">Analytiker</option>
+          <option value="finance">Økonomi</option>
+          <option value="support">Kundeservice</option>
+        </select>
+        <label for="chat-text">Dit spørgsmål</label>
+        <textarea id="chat-text" rows="2" maxlength="2000" required>Hvor mange fakturaer er forfaldne, og hvad er de værd i alt?</textarea>
+        <button type="submit" class="primary" id="chat-send">Spørg Claude</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="ord" class="part">
+    <h2>Delene, og hvad de hedder</h2>
+    <p class="intro">Projektet kører som flere små, adskilte programmer i Docker. Læringssiden kan ikke nå databasen direkte. Den skal gennem serveren.</p>
+    <ol class="chain">
+      <li><strong>Din browser</strong><span>Viser siden. Har ingen nøgler.</span></li>
+      <li><em>HTTP</em><strong>web</strong><span>Læringssiden. Har nøglerne og taler med Claude, når chatten er tændt.</span></li>
+      <li><em>MCP</em><strong>server</strong><span>Selve projektet. Kender reglerne og rollerne og skriver loggen.</span></li>
+      <li><em>SQL</em><strong>db</strong><span>Databasen fra 2004. Serverens bruger kan kun læse.</span></li>
+    </ol>
+    <dl class="words">
+      <div><dt>MCP</dt><dd>Model Context Protocol. En fælles standard for, hvordan en AI bruger andre systemer. Tænk på det som et stik, der passer til mange AI-programmer.</dd></div>
+      <div><dt>Værktøj</dt><dd>En bestemt ting, AI'en må bede serveren om, f.eks. <code>query_entity</code>. AI'en udfylder en formular, og serveren gør arbejdet.</dd></div>
+      <div><dt>JSON-RPC</dt><dd>Formatet på beskederne. Hver besked siger, hvad der skal gøres, og får ét svar tilbage.</dd></div>
+      <div><dt>SQL</dt><dd>Sproget, man bruger til at spørge en database.</dd></div>
+      <div><dt>Semantisk lag</dt><dd>Projektets oversættelsesliste. Den forklarer, at <code>STAT_KD 9</code> betyder på hold, og hvordan et beløb regnes ud.</dd></div>
+      <div><dt>Rolle</dt><dd>Hvad man må. Her findes kundeservice, økonomi og analytiker.</dd></div>
+      <div><dt>API-nøgle</dt><dd>En lang, hemmelig tekst, der beviser, hvem der spørger. Serveren gemmer kun et aftryk af den.</dd></div>
+      <div><dt>Container</dt><dd>En pakke med et program og alt, det skal bruge. Den kører ens på forskellige computere.</dd></div>
+    </dl>
+  </section>
+</main>
+
+<footer>
+  <p>Alle personer, ordrer og beløb er opdigtede. <a href="https://github.com/KristianMeier/mcp-legacy-bridge">Se koden på GitHub</a></p>
+</footer>
+<noscript><p class="off">Siden skal bruge JavaScript for at hente data fra serveren.</p></noscript>
+</body>
+</html>

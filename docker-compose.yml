@@ -1,7 +1,11 @@
-# Legacy-databasen med syntetiske data.
-#   docker compose up -d        starter Postgres og fylder data i (seed-tjenesten)
-#   docker compose wait seed    venter, til data er indlæst
-#   docker compose --profile auth up -d keycloak   lokal OAuth 2.1-udbyder (fase 5)
+# Hele projektet i Docker:
+#   docker compose up -d --build     starter alt. Åbn derefter http://localhost:8088
+#   docker compose down              stopper alt (data bliver liggende)
+#   docker compose down --volumes    stopper alt og sletter data og nøgler
+#   docker compose --profile auth up -d keycloak   lokal OAuth 2.1-udbyder (valgfri)
+#
+# Rækkefølge ved start:  db -> seed -> server -> web
+#                              keys ---^
 # Adgangskoder kommer fra .env (se .env.example).
 
 name: mcp-legacy-bridge
@@ -24,6 +28,8 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+    networks: [data]
+    restart: unless-stopped   # kommer igen, når Docker genstarter
 
   seed:
     build:
@@ -36,7 +42,82 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    networks: [data]
     restart: "no"
+
+  # Laver én tilfældig API-nøgle pr. rolle første gang. Serveren får kun
+  # nøglernes hash. Selve nøglerne kan kun læses af web-tjenesten.
+  keys:
+    build:
+      context: .
+      target: server
+    command: ["python", "-m", "mcp_legacy", "demo-keys", "--out", "/data/web-keys/keys.json"]
+    environment:
+      MCP_LEGACY_API_KEYS_FILE: /data/server-keys/api_keys.json
+    volumes:
+      - server-keys:/data/server-keys
+      - web-keys:/data/web-keys
+    network_mode: none
+    restart: "no"
+
+  # MCP-serveren. Den forbinder som mcp_reader, der kun må læse.
+  server:
+    build:
+      context: .
+      target: server
+    environment:
+      DATABASE_URL: postgresql://mcp_reader:${MCP_READER_PASSWORD}@db:5432/legacy
+      MCP_LEGACY_HTTP_HOST: 0.0.0.0
+      MCP_LEGACY_HTTP_PORT: "8765"
+      MCP_LEGACY_PUBLIC_URL: http://localhost:${MCP_SERVER_PORT:-8765}
+      MCP_LEGACY_AUTH_MODE: apikey
+      MCP_LEGACY_API_KEYS_FILE: /data/server-keys/api_keys.json
+      MCP_LEGACY_AUDIT_LOG: /data/audit/audit.jsonl
+    ports:
+      - "127.0.0.1:${MCP_SERVER_PORT:-8765}:8765"
+    volumes:
+      - server-keys:/data/server-keys:ro
+      - audit-log:/data/audit
+    networks: [data, mcp]
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+      keys:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  # Læringssiden. Den er en MCP-klient og kan ikke nå databasen direkte.
+  web:
+    build:
+      context: .
+      target: web
+    environment:
+      MCP_URL: http://server:8765/mcp
+      MCP_KEYS_FILE: /data/web-keys/keys.json
+      AUDIT_LOG: /data/audit/audit.jsonl
+      # Valgfri. Uden nøgle virker alt på nær chatten.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      CHAT_MODEL: ${CHAT_MODEL:-claude-opus-5-5}
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8088}:8080"
+    volumes:
+      - web-keys:/data/web-keys:ro
+      - audit-log:/data/audit:ro
+    networks: [mcp]
+    depends_on:
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/status', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
 
   # Lokal OAuth 2.1-autorisationsserver. Kun til udvikling (start-dev, ingen TLS).
   keycloak:
@@ -57,3 +138,11 @@ services:
 
 volumes:
   legacy-data:
+  server-keys:
+  web-keys:
+  audit-log:
+
+# To netværk, så web ikke kan nå databasen uden om serveren.
+networks:
+  data:
+  mcp:

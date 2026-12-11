@@ -1,0 +1,14 @@
+# Alt, der ikke skal med ind i et image. Hemmeligheder må aldrig ende i et lag.
+.env
+.env.*
+api_keys.json
+audit/
+eval/
+tests/
+keycloak/
+legacy_db/
+.git/
+.venv/
+**/__pycache__/
+**/*.pyc
+*.jsonl

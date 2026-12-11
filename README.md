@@ -4,6 +4,42 @@ En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang 
 
 > Status: fase 1-5 er færdige. Fase 6 er bygget og testet, men selve målingen mod Claude er ikke kørt endnu. Se [Resultater](#resultater).
 
+![Læringssiden: den rå ordre fra 2004 ved siden af den oversatte](docs/laeringsside.png)
+
+## Læringssiden
+
+Den hurtigste måde at forstå projektet på. Den kræver kun Docker:
+
+```powershell
+Copy-Item .env.example .env   # og skift adgangskoderne
+docker compose up -d --build
+```
+
+Åbn derefter http://localhost:8088. Første gang tager det nogle minutter, fordi images skal bygges og 50.000 ordrer indlæses.
+
+Siden viser med rigtige kald til serveren og databasen:
+
+- den samme ordre, som den står i tabellerne, og som AI'en får den
+- et spørgsmål hele vejen fra Claude til databasen, og hvad svaret var blevet, hvis AI'en gættede
+- hvad tre roller ser, når de slår samme kunde op
+- angreb, som serveren afviser, og revisionsloggen, hvor de bliver skrevet ned
+- en chat, hvor Claude selv vælger værktøjer. Den er slukket, indtil `ANTHROPIC_API_KEY` står i `.env`, og du har kørt `docker compose up -d web`. Den koster penge.
+
+I gennemgangen er Claudes valg skrevet på forhånd. Alt efter det er ægte.
+
+```mermaid
+flowchart LR
+    B["Browser"] -->|HTTP| W["web<br/>siden og chatten"]
+    W -->|MCP med API-nøgle| V["server<br/>mcp-legacy-bridge"]
+    V -->|SQL, kun læsning| D[("db<br/>Postgres")]
+    W -.->|kun chatten| AI["Claude API"]
+    N["keys<br/>laver nøgler én gang"] -.-> W
+    N -.->|kun hash| V
+    I["seed<br/>indlæser data én gang"] -.-> D
+```
+
+`web` er ikke på samme netværk som databasen og kan derfor kun nå den gennem serveren. Nøglerne bliver i `web` og sendes ikke til browseren. Koden ligger i [web/](web/) uden byggetrin: ren HTML, CSS og JavaScript og en lille MCP-klient i [mcp_client.py](web/mcp_client.py), der viser præcis, hvad der sendes.
+
 ## Arkitektur
 
 ```mermaid
@@ -34,16 +70,15 @@ flowchart LR
     R --> L
 ```
 
-## Quickstart
+## Quickstart til udvikling
 
-Kræver Python 3.12, [uv](https://docs.astral.sh/uv/) og Docker.
+Kræver Python 3.12, [uv](https://docs.astral.sh/uv/) og Docker. Vil du bare se projektet, så brug [læringssiden](#læringssiden).
 
 ```powershell
 Copy-Item .env.example .env   # og skift adgangskoderne
-docker compose up -d          # Postgres + syntetiske data
+docker compose up -d db seed  # kun Postgres + syntetiske data
 docker compose wait seed      # venter, til data er indlæst
-uv sync
-uv run pytest
+uv run --group web pytest     # uden --group web springes testene af læringssiden over
 ```
 
 Start serveren på stdio (rollen vælges med `MCP_LEGACY_ROLE`):
@@ -248,7 +283,13 @@ Kørslen kræver `ANTHROPIC_API_KEY` i `.env` og kan genoptages med `--resume`. 
 - **En ustabil test kom med i et commit.** Kommandokæden committede, selvom en tidsfølsom test fejlede, fordi serverens opstartstid talte med i tidsgrænsen. Testen varmer nu serveren op først.
 - **To af de 40 spørgsmål havde ikke ét rigtigt svar.** I begge stod to kandidater lige. Et automatisk tjek fandt dem, før de kunne give forkerte fejl i målingen.
 
+- **Databasen kom ikke igen, da Docker genstartede.** Docker Desktop genstartede midt i en testkørsel. Serveren og siden startede igen af sig selv, men databasen manglede `restart: unless-stopped`. Nu kommer alle tre igen.
+- **Et eksempel på læringssiden var for tungt.** Opslaget, der finder en ordre med forkert `TOTBEL`, gennemgik alle ordrelinjer og ramte serverens tidsgrænse på en travl computer. Nu ser det kun på de nyeste ordrer.
+
 ## Kendte begrænsninger
+
+- Læringssiden har ikke noget login. Alle, der kan åbne den, kan vælge enhver rolle. Derfor lytter den kun på `127.0.0.1` og må ikke lægges på nettet.
+- Chatten er testet med en falsk Claude, men ikke med en rigtig API-nøgle.
 
 - Evalueringen er bygget, men ikke kørt. Vi ved altså endnu ikke, hvilket design der er bedst.
 - 40 spørgsmål giver stor usikkerhed: ved 50 % rigtige går 95 %-intervallet fra 35 % til 65 %. Små forskelle mellem designs siger derfor ikke noget.

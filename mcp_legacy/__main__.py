@@ -1,6 +1,7 @@
 """Kommandolinje: ``python -m mcp_legacy stdio``, ``http``, ``check`` eller ``new-key``.
 
-``check`` validerer det semantiske lag mod databasen og afslutter med kode 1 ved fejl.
+``demo-keys`` laver én nøgle pr. rolle til læringssiden i Docker og gør intet,
+hvis de allerede findes. ``check`` validerer det semantiske lag mod databasen og afslutter med kode 1 ved fejl.
 """
 
 from __future__ import annotations
@@ -22,12 +23,13 @@ def _configure_logging(level: str) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="mcp-legacy", description=__doc__)
-    parser.add_argument("transport", nargs="?", choices=["stdio", "http", "check", "new-key"], default="stdio")
+    parser.add_argument("transport", nargs="?", choices=["stdio", "http", "check", "new-key", "demo-keys"], default="stdio")
     parser.add_argument("--log-level", default="INFO")
     parser.add_argument("--host", default=None)
     parser.add_argument("--port", type=int, default=None)
     parser.add_argument("--subject", help="new-key: hvem nøglen tilhører")
     parser.add_argument("--role", help="new-key: support, finance eller analyst")
+    parser.add_argument("--out", help="demo-keys: fil, som nøglerne skrives til")
     args = parser.parse_args(argv)
     _configure_logging(args.log_level)
 
@@ -45,6 +47,16 @@ def main(argv: list[str] | None = None) -> None:
         key = create_api_key(Path(settings.api_keys_file), args.subject, args.role)
         print(f"Ny API-nøgle til {args.subject} ({args.role}). Den vises kun denne ene gang:", file=sys.stderr)
         print(key)
+        return
+    if args.transport == "demo-keys":
+        from pathlib import Path
+
+        from mcp_legacy.security.auth import ensure_demo_keys
+
+        if not args.out:
+            parser.error("demo-keys kræver --out")
+        created = ensure_demo_keys(Path(settings.api_keys_file), Path(args.out))
+        print("Demonøgler er oprettet." if created else "Demonøglerne findes allerede.", file=sys.stderr)
         return
     if args.host:
         settings.http_host = args.host

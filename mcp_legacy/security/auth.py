@@ -26,7 +26,7 @@ import httpx
 import jwt
 
 from mcp_legacy.config import Settings
-from mcp_legacy.security.roles import Principal, UnknownRoleError, get_role
+from mcp_legacy.security.roles import ROLES, Principal, UnknownRoleError, get_role
 
 log = logging.getLogger(__name__)
 
@@ -74,6 +74,27 @@ def create_api_key(path: Path, subject: str, role: str) -> str:
     data["keys"].append({"subject": subject, "role": role, "sha256": hash_key(key), "created": int(time.time())})
     path.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return key
+
+
+def ensure_demo_keys(keys_file: Path, out: Path) -> bool:
+    """Én nøgle pr. rolle til læringssiden. Returnerer False, hvis de allerede virker.
+
+    ``keys_file`` (serverens) får kun hashværdier. ``out`` (klientens) får selve
+    nøglerne. Passer de to filer ikke sammen, laves demonøglerne om.
+    """
+    stored = json.loads(keys_file.read_text(encoding="utf-8"))["keys"] if keys_file.exists() else []
+    if out.exists():
+        known = {(k["role"], k["sha256"]) for k in stored}
+        current = json.loads(out.read_text(encoding="utf-8"))
+        if set(current) == set(ROLES) and all((role, hash_key(key)) in known for role, key in current.items()):
+            return False
+    subjects = {f"demo-{role}" for role in ROLES}
+    keep = [k for k in stored if k["subject"] not in subjects]
+    keys_file.write_text(json.dumps({"keys": keep}), encoding="utf-8")
+    created = {role: create_api_key(keys_file, f"demo-{role}", role) for role in ROLES}
+    out.touch(mode=0o600)
+    out.write_text(json.dumps(created), encoding="utf-8")
+    return True
 
 
 class ApiKeyAuthenticator:
