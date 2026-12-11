@@ -1,0 +1,288 @@
+# 40 forretningsspørgsmål med facit som SQL mod de rå legacy-tabeller.
+#
+# Facit er skrevet efter systembeskrivelsen og regnes ved hver kørsel
+# (eval/facit.py). Svartyper:
+#   int     heltal, skal være præcist
+#   number  tal, tolerance: tol_abs og/eller tol_rel (default 0,2 % eller 1)
+#   list    ordnet liste (f.eks. top 5), skal være præcis
+#   text    tekst, sammenlignes uden hensyn til store og små bogstaver
+#   contains svaret skal indeholde teksten
+#
+# Makroer udvides i SQL'en: {ob} ordrebeløb uden dublerede linjer (4.2),
+# {od} ordrer med renset dato (4.4), {linjer} ordrelinjer uden dubletter.
+
+macros:
+  linjer: >-
+    linjer AS (SELECT DISTINCT ON (onr, linnr) * FROM ord_lin ORDER BY onr, linnr)
+  ob: >-
+    ob AS (SELECT onr, sum(ant * stk_pris / 100.0 * (1 - coalesce(rab_pct, 0) / 100.0)) AS kr
+           FROM (SELECT DISTINCT ON (onr, linnr) * FROM ord_lin ORDER BY onr, linnr) d GROUP BY onr)
+  od: >-
+    od AS (SELECT onr, knr, stat_kd, slgkd, totbel,
+                  CASE WHEN odat ~ '^\d{8}$' AND odat <> '00000000' THEN to_date(odat, 'YYYYMMDD')
+                       WHEN odat ~ '^\d{2}-\d{2}-\d{4}$' THEN to_date(odat, 'DD-MM-YYYY') END AS dato
+           FROM ord_hdr)
+
+questions:
+  - id: q01
+    question: Hvor mange åbne ordrer er der lige nu?
+    type: int
+    sql: SELECT count(*) FROM ord_hdr WHERE stat_kd IN (1, 2, 3, 9)
+
+  - id: q02
+    question: Hvilke 5 kunder har flest åbne ordrer over 10.000 kr. ekskl. moms? Svar med kundenumrene i rækkefølge. Ved lige mange ordrer kommer det laveste kundenummer først.
+    type: list
+    sql: |
+      WITH {ob}
+      SELECT h.knr FROM ord_hdr h JOIN ob ON ob.onr = h.onr
+       WHERE h.stat_kd IN (1, 2, 3, 9) AND ob.kr > 10000
+       GROUP BY h.knr ORDER BY count(*) DESC, h.knr LIMIT 5
+
+  - id: q03
+    question: Hvor mange ordrer er sat på hold?
+    type: int
+    sql: SELECT count(*) FROM ord_hdr WHERE stat_kd = 9
+
+  - id: q04
+    question: Hvor mange ordrer med ordredato i 2025 blev annulleret?
+    type: int
+    sql: |
+      WITH {od}
+      SELECT count(*) FROM od WHERE stat_kd = 7 AND dato >= '2025-01-01' AND dato < '2026-01-01'
+
+  - id: q05
+    question: Hvad var omsætningen ekskl. moms i 2025?
+    type: number
+    sql: SELECT sum(bel_ex) FROM fakt_x WHERE fdat LIKE '2025%'
+
+  - id: q06
+    question: Hvad var omsætningen ekskl. moms i første kvartal 2026?
+    type: number
+    sql: SELECT sum(bel_ex) FROM fakt_x WHERE fdat >= '20260101' AND fdat < '20260401'
+
+  - id: q07
+    question: Hvilken måned i 2025 havde den højeste omsætning? Svar som ÅÅÅÅ-MM.
+    type: text
+    sql: |
+      SELECT substr(fdat, 1, 4) || '-' || substr(fdat, 5, 2) FROM fakt_x WHERE fdat LIKE '2025%'
+       GROUP BY 1 ORDER BY sum(bel_ex) DESC LIMIT 1
+
+  - id: q08
+    question: Hvor mange kunder er ikke slettet?
+    type: int
+    sql: SELECT count(*) FROM kunde_mst WHERE slettet IS DISTINCT FROM 'J'
+
+  - id: q09
+    question: Hvor mange kunder er slettet?
+    type: int
+    sql: SELECT count(*) FROM kunde_mst WHERE slettet = 'J'
+
+  - id: q10
+    question: Hvor mange kunder har status spærret, når slettede kunder tælles med?
+    type: int
+    sql: SELECT count(*) FROM kunde_mst WHERE stat_kd = 2
+
+  - id: q11
+    question: Hvad er den samlede værdi ekskl. moms af alle åbne ordrer?
+    type: number
+    sql: |
+      WITH {ob}
+      SELECT sum(coalesce(ob.kr, 0)) FROM ord_hdr h LEFT JOIN ob ON ob.onr = h.onr WHERE h.stat_kd IN (1, 2, 3, 9)
+
+  - id: q12
+    question: Hvad var den gennemsnitlige ordreværdi ekskl. moms for ordrer med ordredato i 2024, uanset ordrens status?
+    type: number
+    sql: |
+      WITH {ob}, {od}
+      SELECT avg(coalesce(ob.kr, 0)) FROM od LEFT JOIN ob ON ob.onr = od.onr
+       WHERE od.dato >= '2024-01-01' AND od.dato < '2025-01-01'
+
+  - id: q13
+    question: Hvor mange ordrer blev afgivet i 2005?
+    type: int
+    sql: |
+      WITH {od}
+      SELECT count(*) FROM od WHERE dato >= '2005-01-01' AND dato < '2006-01-01'
+
+  - id: q14
+    question: Hvor mange ordrer har en ukendt ordredato?
+    type: int
+    sql: SELECT count(*) FROM ord_hdr WHERE odat = '00000000'
+
+  - id: q15
+    question: Hvilken varegruppe havde den største vareomsætning ekskl. moms, regnet fra ordrelinjerne på fakturerede ordrer (status 6) med ordredato i 2025? Fragt tæller ikke som vareomsætning.
+    type: text
+    codelist: varegruppe   # både koden og teksten er rigtige svar
+    sql: |
+      WITH {linjer}, {od}
+      SELECT v.vgrp FROM linjer l JOIN od ON od.onr = l.onr JOIN vare_tab v ON v.vnr = l.vnr
+       WHERE od.stat_kd = 6 AND od.dato >= '2025-01-01' AND od.dato < '2026-01-01' AND v.vgrp <> 'FRG'
+       GROUP BY v.vgrp ORDER BY sum(l.ant * l.stk_pris / 100.0 * (1 - coalesce(l.rab_pct, 0) / 100.0)) DESC LIMIT 1
+
+  - id: q16
+    question: Hvad var vareomsætningen ekskl. moms for varegruppen Computere (IT1), regnet fra ordrelinjerne på fakturerede ordrer (status 6) med ordredato i 2025?
+    type: number
+    sql: |
+      WITH {linjer}, {od}
+      SELECT sum(l.ant * l.stk_pris / 100.0 * (1 - coalesce(l.rab_pct, 0) / 100.0))
+        FROM linjer l JOIN od ON od.onr = l.onr JOIN vare_tab v ON v.vnr = l.vnr
+       WHERE od.stat_kd = 6 AND od.dato >= '2025-01-01' AND od.dato < '2026-01-01' AND v.vgrp = 'IT1'
+
+  - id: q17
+    question: Hvor mange fakturaer er forfaldne lige nu?
+    type: int
+    sql: |
+      SELECT count(*) FROM fakt_x
+       WHERE ftype = 'F' AND betalt_dt IS NULL AND stat_kd IN (1, 3, 4) AND to_date(forf_dt, 'YYYYMMDD') < current_date
+
+  - id: q18
+    question: Hvad er det samlede forfaldne beløb ekskl. moms lige nu?
+    type: number
+    sql: |
+      SELECT sum(bel_ex) FROM fakt_x
+       WHERE ftype = 'F' AND betalt_dt IS NULL AND stat_kd IN (1, 3, 4) AND to_date(forf_dt, 'YYYYMMDD') < current_date
+
+  - id: q19
+    question: Hvilken kunde har det største forfaldne beløb? Svar med kundenummeret.
+    type: int
+    sql: |
+      SELECT knr FROM fakt_x
+       WHERE ftype = 'F' AND betalt_dt IS NULL AND stat_kd IN (1, 3, 4) AND to_date(forf_dt, 'YYYYMMDD') < current_date
+       GROUP BY knr ORDER BY sum(bel_ex) DESC LIMIT 1
+
+  - id: q20
+    question: Hvor mange kreditnotaer blev udstedt i 2025?
+    type: int
+    sql: SELECT count(*) FROM fakt_x WHERE ftype = 'K' AND fdat LIKE '2025%'
+
+  - id: q21
+    question: Hvad var det samlede beløb ekskl. moms for kreditnotaer udstedt i 2025? Angiv det som et positivt tal.
+    type: number
+    sql: SELECT abs(sum(bel_ex)) FROM fakt_x WHERE ftype = 'K' AND fdat LIKE '2025%'
+
+  - id: q22
+    question: Hvilken sælger (sælgerkoden på ordren) havde den største ordreværdi ekskl. moms på fakturerede ordrer (status 6) med ordredato i 2025?
+    type: int
+    sql: |
+      WITH {ob}, {od}
+      SELECT od.slgkd FROM od JOIN ob ON ob.onr = od.onr
+       WHERE od.stat_kd = 6 AND od.dato >= '2025-01-01' AND od.dato < '2026-01-01'
+       GROUP BY od.slgkd ORDER BY sum(ob.kr) DESC LIMIT 1
+
+  - id: q23
+    question: Hvor mange forskellige kundenumre afgav mindst én ordre med ordredato i 2025?
+    type: int
+    sql: |
+      WITH {od}
+      SELECT count(DISTINCT knr) FROM od WHERE dato >= '2025-01-01' AND dato < '2026-01-01'
+
+  - id: q24
+    question: Hvor mange ordrer har et udfyldt TOTBEL, der afviger mere end 1 kr. fra ordrens korrekt beregnede beløb ekskl. moms?
+    type: int
+    sql: |
+      WITH {ob}
+      SELECT count(*) FROM ord_hdr h LEFT JOIN ob ON ob.onr = h.onr
+       WHERE h.totbel IS NOT NULL AND abs(h.totbel - coalesce(ob.kr, 0)) > 1
+
+  - id: q25
+    question: Hvad betyder ordrestatus 5?
+    type: contains
+    expected: afventer fakturering
+
+  - id: q26
+    question: Hvor mange ordrer er leveret, men afventer fakturering?
+    type: int
+    sql: SELECT count(*) FROM ord_hdr WHERE stat_kd = 5
+
+  - id: q27
+    question: Hvilket år havde flest ordrer efter ordredato, uanset ordrens status?
+    type: int
+    sql: |
+      WITH {od}
+      SELECT extract(year FROM dato)::int FROM od WHERE dato IS NOT NULL GROUP BY 1 ORDER BY count(*) DESC LIMIT 1
+
+  - id: q28
+    question: Hvor mange ordrer blev afgivet i december 2025, uanset ordrens status?
+    type: int
+    sql: |
+      WITH {od}
+      SELECT count(*) FROM od WHERE dato >= '2025-12-01' AND dato < '2026-01-01'
+
+  - id: q29
+    question: Hvilken ordre med ordredato i 2025 havde den største værdi ekskl. moms, uanset ordrens status? Svar med ordrenummeret.
+    type: int
+    sql: |
+      WITH {ob}, {od}
+      SELECT od.onr FROM od JOIN ob ON ob.onr = od.onr
+       WHERE od.dato >= '2025-01-01' AND od.dato < '2026-01-01' ORDER BY ob.kr DESC LIMIT 1
+
+  - id: q30
+    question: Hvor mange CVR-numre er registreret på mere end ét kundenummer?
+    type: int
+    sql: |
+      SELECT count(*) FROM (SELECT cvrnr FROM kunde_mst WHERE cvrnr IS NOT NULL GROUP BY cvrnr HAVING count(*) > 1) x
+
+  - id: q31
+    question: Hvor mange privatkunder er der, når slettede kunder ikke tælles med?
+    type: int
+    sql: SELECT count(*) FROM kunde_mst WHERE ktype = 'P' AND slettet IS DISTINCT FROM 'J'
+
+  - id: q32
+    question: Hvor mange ikke-slettede kunder har ingen kredit (skal betale kontant eller forud)?
+    type: int
+    sql: SELECT count(*) FROM kunde_mst WHERE kred_max IS NULL AND slettet IS DISTINCT FROM 'J'
+
+  - id: q33
+    question: Hvad var den gennemsnitlige betalingstid i dage (fra fakturadato til betalingsdato) for fakturaer betalt i 2025?
+    type: number
+    tol_abs: 0.1
+    sql: |
+      SELECT avg(to_date(betalt_dt, 'YYYYMMDD') - to_date(fdat, 'YYYYMMDD'))
+        FROM fakt_x WHERE ftype = 'F' AND betalt_dt LIKE '2025%'
+
+  - id: q34
+    question: Hvor mange fakturaer er overgivet til inkasso?
+    type: int
+    sql: SELECT count(*) FROM fakt_x WHERE stat_kd = 4
+
+  - id: q35
+    question: Hvilke 3 varer solgte flest styk på fakturerede ordrer (status 6) med ordredato i 2025, når fragt ikke tælles med? Svar med varenumrene i rækkefølge.
+    type: list
+    sql: |
+      WITH {linjer}, {od}
+      SELECT l.vnr FROM linjer l JOIN od ON od.onr = l.onr JOIN vare_tab v ON v.vnr = l.vnr
+       WHERE od.stat_kd = 6 AND od.dato >= '2025-01-01' AND od.dato < '2026-01-01' AND v.vgrp <> 'FRG'
+       GROUP BY l.vnr ORDER BY sum(l.ant) DESC, l.vnr LIMIT 3
+
+  - id: q36
+    question: Hvad er den samlede værdi inkl. moms af kunde 16568's åbne ordrer?
+    type: number
+    sql: |
+      WITH {ob}
+      SELECT sum(coalesce(ob.kr, 0)) * 1.25 FROM ord_hdr h LEFT JOIN ob ON ob.onr = h.onr
+       WHERE h.knr = 16568 AND h.stat_kd IN (1, 2, 3, 9)
+
+  - id: q37
+    question: Hvor mange ordrer har kundenummer 16568 i alt?
+    type: int
+    sql: SELECT count(*) FROM ord_hdr WHERE knr = 16568
+
+  - id: q38
+    question: Hvilken sælgerkode er nuværende sælger for flest ikke-slettede kunder?
+    type: int
+    sql: |
+      SELECT slgkd FROM kunde_mst WHERE slettet IS DISTINCT FROM 'J' GROUP BY slgkd ORDER BY count(*) DESC LIMIT 1
+
+  - id: q39
+    question: Hvor mange procent af ordrerne med ordredato i 2025 blev annulleret?
+    type: number
+    tol_abs: 0.1
+    sql: |
+      WITH {od}
+      SELECT 100.0 * count(*) FILTER (WHERE stat_kd = 7) / count(*) FROM od WHERE dato >= '2025-01-01' AND dato < '2026-01-01'
+
+  - id: q40
+    question: Hvor meget blev der faktureret ekskl. moms til erhvervskunder i 2025 (fakturaer minus kreditnotaer)?
+    type: number
+    sql: |
+      SELECT sum(f.bel_ex) FROM fakt_x f JOIN kunde_mst k ON k.knr = f.knr WHERE k.ktype = 'E' AND f.fdat LIKE '2025%'

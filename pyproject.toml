@@ -25,6 +25,9 @@ dev = [
     "mcp>=1.20",
     "faker>=37",
 ]
+eval = [
+    "anthropic>=2.20.0",
+]
 
 [build-system]
 requires = ["hatchling"]

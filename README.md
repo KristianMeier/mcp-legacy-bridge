@@ -2,7 +2,37 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 5 af 6 (streamable HTTP og auth) er færdig.
+> Status: fase 1-5 er færdige. Fase 6 er bygget og testet, men selve målingen mod Claude er ikke kørt endnu. Se [Resultater](#resultater).
+
+## Arkitektur
+
+```mermaid
+flowchart LR
+    C["MCP-klient<br/>(Claude, SDK, Inspector)"]
+    K["Keycloak<br/>OAuth 2.1"]
+
+    subgraph S["mcp-legacy-bridge"]
+        T["Transport<br/>stdio eller streamable HTTP"]
+        A["Auth<br/>API-nøgle eller token giver rollen"]
+        D["Dispatcher<br/>JSON-RPC 2.0, begge protokolgenerationer"]
+        R["Værktøjer<br/>skjules efter rolle"]
+        Q["query_entity<br/>semantisk lag bygger SQL"]
+        G["run_sql<br/>SQL-vagt, kun analyst"]
+        P["PII-maskering"]
+        L[("Revisionslog")]
+    end
+
+    DB[("Postgres: ORDRE2004<br/>bruger med kun SELECT")]
+
+    C -->|JSON-RPC| T
+    C -.->|henter token| K
+    K -.->|signeringsnøgler| A
+    T --> A --> D --> R
+    R --> Q --> DB
+    R --> G --> DB
+    DB --> P -->|svar| C
+    R --> L
+```
 
 ## Quickstart
 
@@ -73,6 +103,16 @@ Bemærkninger til Windows:
 - Hvis din maskine har en global `UV_INDEX_URL`, vinder den over projektets PyPI-indeks. Kør så `uv` med variablen fjernet.
 - Hvis projektmappen ligger dybt, kan `.venv` ramme grænsen på 260 tegn for stier. Sæt `UV_PROJECT_ENVIRONMENT` til en kort sti.
 
+## Hvorfor er protokollen bygget fra bunden?
+
+Et SDK ville have været hurtigere, og i et almindeligt projekt er det det rigtige valg. Her er protokollen skrevet selv af tre grunde:
+
+- **Forståelse.** Man lærer først, hvad et SDK skjuler, når man selv skal håndtere versionsforhandling, fejlkoder, annullering og sessioner. Svære steder i koden citerer den del af specifikationen, de følger.
+- **Kontrol over sikkerheden.** Rolle, værktøjsliste og revisionslog sidder direkte i kaldets vej. Et værktøj, rollen ikke må bruge, findes ikke for den, og det kan testes helt ned på JSON-RPC-niveau.
+- **To generationer på én gang.** Den nyeste version er tilstandsløs, og de ældre bruger sessioner. Serveren taler med begge slags klienter.
+
+Prisen er mere kode at vedligeholde, når specifikationen ændrer sig. Derfor valideres svarene mod de officielle skemaer, og det officielle SDK bruges som testklient.
+
 ## Protokol
 
 Serveren følger den aktuelle MCP-specifikation, **2026-07-28**, og understøtter samtidig de ældre versioner med `initialize`-handshake (2025-11-25, 2025-06-18 og 2025-03-26). Specifikationen kalder det en "dual-era"-server:
@@ -91,10 +131,11 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 ## Faser
 
 - [x] **Fase 1, protokollen:** JSON-RPC 2.0 med fejlkoder og batch, livscyklus for begge generationer, `server/discover`, `ping`, tools, resources, prompts, paginering, annullering og stdio-transport. SDK'et og MCP Inspector kan forbinde og kalde ekko-værktøjet.
-- [x] **Fase 5, streamable HTTP og auth:** Se [HTTP-transporten](#http-transporten). API-nøgler og OAuth 2.1 med Keycloak i Docker. Rollen kommer fra nøglen eller tokenet. SDK'et er testet over rigtig HTTP i både moderne og ældre tilstand, også med et rigtigt Keycloak-token.
-- [x] **Fase 4, sikkerhed:** Se [Sikkerhedsmodel](#sikkerhedsmodel). 130 tests for injektion, omgåelse, roller, PII og revisionslog.
-- [x] **Fase 3, semantisk lag og værktøjer:** Se [Værktøjer](#værktøjer). Verificeret med SDK'et som klient. Claude Desktop er ikke testet automatisk, se kendte begrænsninger.
 - [x] **Fase 2, legacy-database:** Postgres i Docker med ORDRE2004-skemaet (`KUNDE_MST`, `ORD_HDR`, `ORD_LIN`, `VARE_TAB`, `FAKT_X`, `KODE_TAB`). 5.000 kunder og 50.000 ordrer genereret med `faker` (`da_DK`). Data har kryptiske kolonnenavne, statuskoder som tal, datoer som tekst i to formater, beløb i øre, ingen fremmednøgler, dubletter af kunder og ordrelinjer, NULL-værdier og en ufuldstændig kodetabel. Reglerne står kun i [systembeskrivelsen](docs/legacy/systembeskrivelse.md). Serveren forbinder som `mcp_reader`, der kun har `SELECT` og read-only-transaktioner.
+- [x] **Fase 3, semantisk lag og værktøjer:** Se [Værktøjer](#værktøjer). Verificeret med SDK'et som klient. Claude Desktop er ikke testet automatisk, se kendte begrænsninger.
+- [x] **Fase 4, sikkerhed:** Se [Sikkerhedsmodel](#sikkerhedsmodel). 130 tests for injektion, omgåelse, roller, PII og revisionslog.
+- [x] **Fase 5, streamable HTTP og auth:** Se [HTTP-transporten](#http-transporten). API-nøgler og OAuth 2.1 med Keycloak i Docker. Rollen kommer fra nøglen eller tokenet. SDK'et er testet over rigtig HTTP i både moderne og ældre tilstand, også med et rigtigt Keycloak-token.
+- [ ] **Fase 6, evaluering:** Spørgsmål, facit, målekørsel og tests er klar. Målingen mangler, se [Resultater](#resultater).
 
 ## Værktøjer
 
@@ -162,17 +203,37 @@ Forsvar i lag. Hvert lag skal holde alene, og hvert lag har sine egne tests i [t
 | `KODE_TAB` | Kodetekster | Mangler ordrestatus 9 og fakturastatus 5. |
 
 Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mails bruger kun de reserverede domæner `example.com`, `example.net` og `example.org`. Generatoren er deterministisk (seed 2004, referencedato 1. december 2026).
-- [ ] Fase 6, evaluering
 
 ## Resultater
 
-> **Ikke målt endnu.** Tabellen udfyldes i fase 6 med målte tal. Indtil da står der ingen tal, heller ikke eksempeltal.
+> **Ikke målt endnu.** Målingen kræver en API-nøgle til Claude. Tabellen udfyldes kun med målte tal, så der står heller ingen eksempeltal.
 
-| Design | Korrekte svar (af 40) | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål |
+| Design | Rigtige svar (af 40) | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål |
 |---|---|---|---|
 | Kun `run_sql` | ikke målt | ikke målt | ikke målt |
-| Kun `query_entity` + semantisk lag | ikke målt | ikke målt | ikke målt |
+| Kun `query_entity` | ikke målt | ikke målt | ikke målt |
 | Begge | ikke målt | ikke målt | ikke målt |
+
+### Sådan måles der
+
+Claude får 40 [forretningsspørgsmål](eval/questions.yaml) i hvert design og kalder den rigtige server over stdio. Facit er håndskrevet SQL mod de rå tabeller efter systembeskrivelsen, uden om det semantiske lag. Svarene er JSON og bedømmes af kode, ikke af en model. Beløb må afvige 0,2 % (mindst 1 kr.), mens antal og lister skal være præcise.
+
+| Design | Værktøjer | Ekstra i prompten |
+|---|---|---|
+| Kun `run_sql` | `run_sql` | Tabeller og kolonner, som i en almindelig tekst-til-SQL-løsning |
+| Kun `query_entity` | `query_entity`, `list_business_entities`, `describe_entity` og `explain_business_rule` | Intet |
+| Begge | Alle fem | Intet |
+
+Alle tre bruger rollen `analyst`, samme model og samme prompt i øvrigt. Beskrivelsen af `run_sql` advarer selv om legacy-faldgruberne (øre, dubletter, `TOTBEL`), så det design er stærkere end helt rå SQL-adgang.
+
+```powershell
+uv sync --group eval
+uv run --group eval python -m eval.facit           # viser facit, gratis
+uv run --group eval python -m eval.run --dry-run   # viser opsætningen, gratis
+uv run --group eval python -m eval.run             # 120 kørsler, koster penge
+```
+
+Kørslen kræver `ANTHROPIC_API_KEY` i `.env` og kan genoptages med `--resume`. Den skriver den færdige tabel med 95 %-intervaller.
 
 ## Hvad gik galt
 
@@ -185,10 +246,13 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 - **Starlette havde fjernet `on_shutdown`.** Den installerede version kræver `lifespan`. Det blev fanget af første testkørsel.
 - **Det midlertidige Python-miljø forsvandt ved en genstart.** Det lå i en midlertidig mappe. Det ligger nu på en kort, fast sti.
 - **En ustabil test kom med i et commit.** Kommandokæden committede, selvom en tidsfølsom test fejlede, fordi serverens opstartstid talte med i tidsgrænsen. Testen varmer nu serveren op først.
+- **To af de 40 spørgsmål havde ikke ét rigtigt svar.** I begge stod to kandidater lige. Et automatisk tjek fandt dem, før de kunne give forkerte fejl i målingen.
 
 ## Kendte begrænsninger
 
-- Fase 6 mangler endnu.
+- Evalueringen er bygget, men ikke kørt. Vi ved altså endnu ikke, hvilket design der er bedst.
+- 40 spørgsmål giver stor usikkerhed: ved 50 % rigtige går 95 %-intervallet fra 35 % til 65 %. Små forskelle mellem designs siger derfor ikke noget.
+- Spørgsmål og facit er skrevet af samme forfatter som det semantiske lag. Det kan favorisere `query_entity`. Omvendt kan mindst to spørgsmål (q24 om `TOTBEL` og q33 om betalingstid) ikke besvares direkte med `query_entity`.
 - HTTP-svar er altid JSON, aldrig SSE. Serveren har ingen fremskridtsbeskeder eller forespørgsler til klienten, så det er tilladt, men lange forespørgsler giver ingen mellemliggende besked.
 - Sessioner ligger i hukommelsen i én proces. Flere serverinstanser bag en load balancer kræver sticky sessions, eller at klienterne bruger den moderne, tilstandsløse protokol.
 - Keycloak kører i udviklingstilstand uden TLS. Remote connectoren i Claude er ikke testet, fordi den kræver en offentlig HTTPS-adresse.
