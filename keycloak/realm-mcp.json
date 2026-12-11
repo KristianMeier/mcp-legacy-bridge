@@ -1,0 +1,126 @@
+{
+  "realm": "mcp",
+  "displayName": "mcp-legacy-bridge (lokal udvikling)",
+  "enabled": true,
+  "sslRequired": "none",
+  "accessTokenLifespan": 300,
+  "registrationAllowed": false,
+  "clientScopes": [
+    {
+      "name": "mcp:tools",
+      "description": "Adgang til MCP-serverens værktøjer",
+      "protocol": "openid-connect",
+      "attributes": { "include.in.token.scope": "true", "display.on.consent.screen": "true" },
+      "protocolMappers": [
+        {
+          "name": "audience: MCP-serveren (RFC 8707)",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "http://127.0.0.1:8765/mcp",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "mcp_role",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {
+            "usermodel.clientRoleMapping.clientId": "mcp-legacy-bridge",
+            "claim.name": "mcp_role",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "clientId": "mcp-legacy-bridge",
+      "name": "MCP-serveren (ressourceserver, ejer rollerne)",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "mcp-client",
+      "name": "MCP-klienter (Inspector, Claude) med authorization code + PKCE",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "redirectUris": ["http://localhost:*", "http://127.0.0.1:*", "https://claude.ai/api/mcp/auth_callback"],
+      "webOrigins": ["+"],
+      "attributes": { "pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "+" },
+      "defaultClientScopes": ["mcp:tools"],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "mcp-test",
+      "name": "Integrationstest (client credentials, rolle analyst)",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "${MCP_KEYCLOAK_TEST_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "defaultClientScopes": ["mcp:tools"],
+      "optionalClientScopes": []
+    }
+  ],
+  "roles": {
+    "client": {
+      "mcp-legacy-bridge": [
+        { "name": "support", "description": "Kundeservice: kunder og ordrer" },
+        { "name": "finance", "description": "Økonomi: også fakturaer og CPR" },
+        { "name": "analyst", "description": "Analyse: alle begreber og run_sql, ingen PII" }
+      ]
+    }
+  },
+  "users": [
+    {
+      "username": "anna.support",
+      "enabled": true,
+      "email": "anna.support@example.com",
+      "emailVerified": true,
+      "firstName": "Anna",
+      "lastName": "Support",
+      "credentials": [{ "type": "password", "value": "${MCP_DEMO_PASSWORD}", "temporary": false }],
+      "clientRoles": { "mcp-legacy-bridge": ["support"] }
+    },
+    {
+      "username": "frank.finance",
+      "enabled": true,
+      "email": "frank.finance@example.com",
+      "emailVerified": true,
+      "firstName": "Frank",
+      "lastName": "Finance",
+      "credentials": [{ "type": "password", "value": "${MCP_DEMO_PASSWORD}", "temporary": false }],
+      "clientRoles": { "mcp-legacy-bridge": ["finance"] }
+    },
+    {
+      "username": "alma.analyst",
+      "enabled": true,
+      "email": "alma.analyst@example.com",
+      "emailVerified": true,
+      "firstName": "Alma",
+      "lastName": "Analyst",
+      "credentials": [{ "type": "password", "value": "${MCP_DEMO_PASSWORD}", "temporary": false }],
+      "clientRoles": { "mcp-legacy-bridge": ["analyst"] }
+    },
+    {
+      "username": "service-account-mcp-test",
+      "enabled": true,
+      "serviceAccountClientId": "mcp-test",
+      "clientRoles": { "mcp-legacy-bridge": ["analyst"] }
+    }
+  ]
+}

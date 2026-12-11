@@ -124,6 +124,33 @@ class Dispatcher:
             log.exception("Intern fejl ved %s", message.method)
             return error_response(message.id, JsonRpcError(INTERNAL_ERROR, "Internal error"))
 
+    async def handle_with_status(
+        self, message: Message, conn: ConnectionState, principal: Principal
+    ) -> tuple[dict[str, Any] | None, int]:
+        """Som ``handle_one``, men returnerer også den HTTP-status, svaret skal have.
+
+        Specifikationen binder nogle fejl til en HTTP-status (f.eks. 400 for
+        UnsupportedProtocolVersion og 404 for en ukendt metode). Andre
+        JSON-RPC-fejl sendes med 200, fordi HTTP-udvekslingen lykkedes.
+        """
+        if isinstance(message, InvalidMessage):
+            return error_response(message.id, message.error), message.error.http_status or 400
+        if isinstance(message, Response):
+            return None, 202
+        if isinstance(message, Notification):
+            self.handle_notification(message, conn)
+            return None, 202
+        try:
+            result = await self.handle_request(message, conn, principal)
+            return result_response(message.id, result), 200
+        except JsonRpcError as exc:
+            return error_response(message.id, exc), exc.http_status or 200
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            log.exception("Intern fejl ved %s", message.method)
+            return error_response(message.id, JsonRpcError(INTERNAL_ERROR, "Internal error")), 500
+
     def handle_notification(self, note: Notification, conn: ConnectionState) -> None:
         if note.method == "notifications/initialized":
             if conn.legacy_version is not None:

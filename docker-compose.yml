@@ -1,6 +1,7 @@
 # Legacy-databasen med syntetiske data.
 #   docker compose up -d        starter Postgres og fylder data i (seed-tjenesten)
 #   docker compose wait seed    venter, til data er indlæst
+#   docker compose --profile auth up -d keycloak   lokal OAuth 2.1-udbyder (fase 5)
 # Adgangskoder kommer fra .env (se .env.example).
 
 name: mcp-legacy-bridge
@@ -36,6 +37,23 @@ services:
       db:
         condition: service_healthy
     restart: "no"
+
+  # Lokal OAuth 2.1-autorisationsserver. Kun til udvikling (start-dev, ingen TLS).
+  keycloak:
+    profiles: ["auth"]
+    image: quay.io/keycloak/keycloak:26.2
+    command: ["start-dev", "--import-realm", "--http-port=8080"]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?Sæt KEYCLOAK_ADMIN_PASSWORD i .env}
+      KC_HEALTH_ENABLED: "true"
+      # Bruges af realm-mcp.json ved import (${...}-pladsholdere).
+      MCP_DEMO_PASSWORD: ${MCP_DEMO_PASSWORD:?Sæt MCP_DEMO_PASSWORD i .env}
+      MCP_KEYCLOAK_TEST_SECRET: ${MCP_KEYCLOAK_TEST_SECRET:?Sæt MCP_KEYCLOAK_TEST_SECRET i .env}
+    ports:
+      - "127.0.0.1:8180:8080"
+    volumes:
+      - ./keycloak/realm-mcp.json:/opt/keycloak/data/import/realm-mcp.json:ro
 
 volumes:
   legacy-data:

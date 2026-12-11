@@ -2,7 +2,7 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 4 af 6 (sikkerhed) er færdig.
+> Status: fase 5 af 6 (streamable HTTP og auth) er færdig.
 
 ## Quickstart
 
@@ -48,6 +48,26 @@ Tilføj den til Claude Desktop (`claude_desktop_config.json`). Stien er projektm
 }
 ```
 
+### Over HTTP (fjernforbindelse)
+
+Med API-nøgler. Nøglen vises én gang, og `api_keys.json` gemmer kun dens SHA-256:
+
+```powershell
+uv run python -m mcp_legacy new-key --subject anna --role support
+uv run python -m mcp_legacy http      # http://127.0.0.1:8765/mcp
+```
+
+Klienten sender `Authorization: Bearer <nøgle>`. Med OAuth 2.1 og Keycloak som lokal autorisationsserver:
+
+```powershell
+docker compose --profile auth up -d keycloak    # realm "mcp" på http://127.0.0.1:8180
+$env:MCP_LEGACY_AUTH_MODE = "oauth"; uv run python -m mcp_legacy http
+```
+
+Uden token svarer serveren `401` med `WWW-Authenticate: Bearer resource_metadata=".../.well-known/oauth-protected-resource/mcp", scope="mcp:tools"`. Klienten finder Keycloak via Protected Resource Metadata (RFC 9728) og logger ind med authorization code og PKCE (klient `mcp-client`). Demobrugerne `anna.support`, `frank.finance` og `alma.analyst` har adgangskoden fra `MCP_DEMO_PASSWORD`. Rollen kommer fra tokenets `mcp_role`. Serveren afviser tokens med forkert audience (RFC 8707), forkert issuer, udløbet tid, manglende scope eller ukendt rolle.
+
+Til en fjernforbindelse som en remote connector i Claude skal serveren nås over HTTPS. Sæt `MCP_LEGACY_PUBLIC_URL` og `OAUTH_AUDIENCE` til den offentlige adresse, og læg en TLS-terminerende proxy foran.
+
 Bemærkninger til Windows:
 
 - Hvis din maskine har en global `UV_INDEX_URL`, vinder den over projektets PyPI-indeks. Kør så `uv` med variablen fjernet.
@@ -71,6 +91,7 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 ## Faser
 
 - [x] **Fase 1, protokollen:** JSON-RPC 2.0 med fejlkoder og batch, livscyklus for begge generationer, `server/discover`, `ping`, tools, resources, prompts, paginering, annullering og stdio-transport. SDK'et og MCP Inspector kan forbinde og kalde ekko-værktøjet.
+- [x] **Fase 5, streamable HTTP og auth:** Se [HTTP-transporten](#http-transporten). API-nøgler og OAuth 2.1 med Keycloak i Docker. Rollen kommer fra nøglen eller tokenet. SDK'et er testet over rigtig HTTP i både moderne og ældre tilstand, også med et rigtigt Keycloak-token.
 - [x] **Fase 4, sikkerhed:** Se [Sikkerhedsmodel](#sikkerhedsmodel). 130 tests for injektion, omgåelse, roller, PII og revisionslog.
 - [x] **Fase 3, semantisk lag og værktøjer:** Se [Værktøjer](#værktøjer). Verificeret med SDK'et som klient. Claude Desktop er ikke testet automatisk, se kendte begrænsninger.
 - [x] **Fase 2, legacy-database:** Postgres i Docker med ORDRE2004-skemaet (`KUNDE_MST`, `ORD_HDR`, `ORD_LIN`, `VARE_TAB`, `FAKT_X`, `KODE_TAB`). 5.000 kunder og 50.000 ordrer genereret med `faker` (`da_DK`). Data har kryptiske kolonnenavne, statuskoder som tal, datoer som tekst i to formater, beløb i øre, ingen fremmednøgler, dubletter af kunder og ordrelinjer, NULL-værdier og en ufuldstændig kodetabel. Reglerne står kun i [systembeskrivelsen](docs/legacy/systembeskrivelse.md). Serveren forbinder som `mcp_reader`, der kun har `SELECT` og read-only-transaktioner.
@@ -101,6 +122,18 @@ Hovedspørgsmålet fra fase 3, "Hvilke 5 kunder har flest åbne ordrer over 10.0
 
 Svaret er kunde 16568 (19 ordrer), 14279 (8), 14950 (7), 10814 (4) og 17192 (4). En test sammenligner med en uafhængig facit skrevet direkte i SQL, både i processen og gennem SDK'et over stdio.
 
+## HTTP-transporten
+
+| | Moderne (2026-07-28) | Ældre (2025-03-26 til 2025-11-25) |
+|---|---|---|
+| Tilstand | Ingen. Hver POST bærer `_meta` | Session med `MCP-Session-Id` fra `initialize`, bundet til den, der oprettede den |
+| Påkrævede headers | `MCP-Protocol-Version`, `Mcp-Method` og `Mcp-Name` (Base64-sentinel understøttet). Afvigelse giver `400` og `-32020` | `MCP-Session-Id`. Mangler den, giver det `400`. Ukendt eller udløbet session giver `404` |
+| GET og DELETE | `405` | GET `405` (serveren sender intet på eget initiativ), DELETE afslutter sessionen |
+| Fejl | Ukendt metode `404` og `-32601`. Ukendt version `400` og `-32022` | JSON-RPC-fejl med `200` |
+| Annullering | En afbrudt forbindelse annullerer arbejdet | Samme |
+
+Fælles: Origin valideres (`403`), der bindes til `127.0.0.1`, kroppen må højst være 1 MB, og auth sker før alt andet.
+
 ## Sikkerhedsmodel
 
 Forsvar i lag. Hvert lag skal holde alene, og hvert lag har sine egne tests i [test_security.py](tests/test_security.py).
@@ -129,7 +162,6 @@ Forsvar i lag. Hvert lag skal holde alene, og hvert lag har sine egne tests i [t
 | `KODE_TAB` | Kodetekster | Mangler ordrestatus 9 og fakturastatus 5. |
 
 Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mails bruger kun de reserverede domæner `example.com`, `example.net` og `example.org`. Generatoren er deterministisk (seed 2004, referencedato 1. december 2026).
-- [ ] Fase 5, streamable HTTP og auth
 - [ ] Fase 6, evaluering
 
 ## Resultater
@@ -150,11 +182,16 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 - **Ordrebeløbet var for langsomt.** Første udgave beregnede beløbet med en korreleret underforespørgsel pr. ordre. Omsætning pr. år over 50.000 ordrer tog 4,2 sekunder, tæt på tidsgrænsen på 5. Et afledt join med forudberegnede linjesummer tager 0,4 sekunder.
 - **SQL-vagten havde et hul, som testene fandt.** CTE-navne blev godkendt som tabeller. Men i Postgres peger navnet inde i en ikke-rekursiv CTE's egen krop på den rigtige tabel, så `WITH fakt_x AS (SELECT * FROM fakt_x) ...` gav support-rollen adgang til fakturaer. Nu afvises CTE-navne, der også er tabelnavne eller starter med `pg_`.
 - **`version()` slap igennem.** sqlglot kender den som en bestemt nodetype og ikke som en ukendt funktion, så positivlisten for ukendte funktioner greb ikke. Nu tjekkes alle navne, en funktion kan have, mod spærrelisten.
+- **Starlette havde fjernet `on_shutdown`.** Den installerede version kræver `lifespan`. Det blev fanget af første testkørsel.
+- **Det midlertidige Python-miljø forsvandt ved en genstart.** Det lå i en midlertidig mappe. Det ligger nu på en kort, fast sti.
 - **En ustabil test kom med i et commit.** Kommandokæden committede, selvom en tidsfølsom test fejlede, fordi serverens opstartstid talte med i tidsgrænsen. Testen varmer nu serveren op først.
 
 ## Kendte begrænsninger
 
-- Fase 5 og 6 mangler endnu.
+- Fase 6 mangler endnu.
+- HTTP-svar er altid JSON, aldrig SSE. Serveren har ingen fremskridtsbeskeder eller forespørgsler til klienten, så det er tilladt, men lange forespørgsler giver ingen mellemliggende besked.
+- Sessioner ligger i hukommelsen i én proces. Flere serverinstanser bag en load balancer kræver sticky sessions, eller at klienterne bruger den moderne, tilstandsløse protokol.
+- Keycloak kører i udviklingstilstand uden TLS. Remote connectoren i Claude er ikke testet, fordi den kræver en offentlig HTTPS-adresse.
 - SQL-vagten er en positivliste over funktioner. En legitim analyse, der bruger en funktion uden for listen, bliver afvist og skal skrives om, eller listen skal udvides.
 - `run_sql` kan ikke læse `SELECT *` fra `ORD_HDR`, fordi bemærkningsfeltet er fritekst. Kolonnerne skal skrives ud.
 - Revisionsloggen gemmer argumenterne uændret. En finance-bruger, der slår et CPR-nummer op, efterlader det i loggen. Det er bevidst, for loggen er et sikkerhedsspor, men loggen skal derfor beskyttes som persondata.
