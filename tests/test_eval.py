@@ -150,7 +150,7 @@ def test_report_keeps_api_errors_out_of_the_score():
     rows = [{**base, "id": "q01", "correct": True}, {**base, "id": "q02", "correct": False},
             {**base, "id": "q03", "correct": False, "status": "api_error", "usage": {}}]
     text = report({"model": "m", "effort": "medium", "date": "d", "repeat": 1}, rows)
-    assert "1 af 2 (50 %)" in text and "$0,0030" in text and "1 spørgsmål mangler" in text and "forkerte q02" in text
+    assert "1 af 2 (50,0 %)" in text and "$0,0030" in text and "1 spørgsmål mangler" in text and "forkerte q02" in text
     assert json.dumps(wilson(20, 40))  # 35-65 %
     assert [round(x, 2) for x in wilson(20, 40)] == [0.35, 0.65]
 

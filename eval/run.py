@@ -329,7 +329,7 @@ def report(meta: dict[str, Any], rows: list[dict[str, Any]]) -> str:
         inputs = [sum(r["usage"].get(x, 0) for x in ("input", "cache_write", "cache_read")) for r in ok]
         price = f"${_da(statistics.mean(r['usage'].get('cost', 0) for r in ok), 4)}"
         out.append(
-            f"| {d.title} | {k} af {n} ({_da(100 * k / n)} %) | {_da(100 * lo)}-{_da(100 * hi)} % "
+            f"| {d.title} | {k} af {n} ({_da(100 * k / n, 1)} %) | {_da(100 * lo)}-{_da(100 * hi)} % "
             f"| {_da(statistics.mean(len(r['calls']) for r in ok), 1)} | {_da(statistics.mean(inputs))} "
             f"| {_da(statistics.mean(r['usage']['output'] for r in ok))} | {price} |"
         )

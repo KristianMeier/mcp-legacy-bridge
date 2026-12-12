@@ -2,7 +2,7 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 1-5 er færdige. Fase 6 er bygget og testet, men selve målingen er ikke kørt endnu. Se [Resultater](#resultater).
+> Status: alle seks faser er færdige. Med det semantiske lag og forretningsreglerne svarede modellen rigtigt på 38 af 40 spørgsmål mod 31 af 40 med ren SQL-adgang. Se [Resultater](#resultater).
 
 ![Læringssiden: den rå ordre fra 2004 ved siden af den oversatte](docs/laeringsside.png)
 
@@ -99,7 +99,20 @@ Prøv den med MCP Inspector:
 npx -y @modelcontextprotocol/inspector@2.18.0 --cli -e MCP_LEGACY_DEBUG_TOOLS=1 uv run python -m mcp_legacy stdio --method tools/list
 ```
 
-Tilføj den til Claude Desktop (`claude_desktop_config.json`). Stien er projektmappen:
+Tilføj den til Claude Desktop (`claude_desktop_config.json`). Når projektet kører i Docker, er dette nok:
+
+```json
+{
+  "mcpServers": {
+    "ordre2004": {
+      "command": "docker",
+      "args": ["exec", "-i", "-e", "MCP_LEGACY_ROLE=analyst", "mcp-legacy-bridge-server-1", "python", "-m", "mcp_legacy", "stdio"]
+    }
+  }
+}
+```
+
+Uden Docker til serveren bruges `uv`. Stien er projektmappen:
 
 ```json
 {
@@ -170,7 +183,7 @@ Det officielle Python SDK (`mcp` 2.3.0) bruges kun i testene som klient, i alle 
 - [x] **Fase 3, semantisk lag og værktøjer:** Se [Værktøjer](#værktøjer). Verificeret med SDK'et som klient. Claude Desktop er ikke testet automatisk, se kendte begrænsninger.
 - [x] **Fase 4, sikkerhed:** Se [Sikkerhedsmodel](#sikkerhedsmodel). 130 tests for injektion, omgåelse, roller, PII og revisionslog.
 - [x] **Fase 5, streamable HTTP og auth:** Se [HTTP-transporten](#http-transporten). API-nøgler og OAuth 2.1 med Keycloak i Docker. Rollen kommer fra nøglen eller tokenet. SDK'et er testet over rigtig HTTP i både moderne og ældre tilstand, også med et rigtigt Keycloak-token.
-- [ ] **Fase 6, evaluering:** Spørgsmål, facit, målekørsel og tests er klar. Målingen mangler, se [Resultater](#resultater).
+- [x] **Fase 6, evaluering:** 40 spørgsmål i tre designs, 120 kørsler. Se [Resultater](#resultater).
 
 ## Værktøjer
 
@@ -241,13 +254,24 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 
 ## Resultater
 
-> **Ikke målt endnu.** Opsætningen er prøvet på 5 spørgsmål, men den fulde måling mangler. Tabellen udfyldes kun med målte tal, så der står heller ingen eksempeltal.
+Målt 12. december 2026 med Claude Haiku 5.5 gennem OpenRouter, effort `medium`, én gang pr. spørgsmål. Hele målingen kostede 0,17 dollars.
 
-| Design | Rigtige svar (af 40) | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål |
-|---|---|---|---|
-| Kun `run_sql` | ikke målt | ikke målt | ikke målt |
-| Kun `query_entity` | ikke målt | ikke målt | ikke målt |
-| Begge | ikke målt | ikke målt | ikke målt |
+| Design | Rigtige svar (af 40) | 95 %-interval | Efter gennemlæsning | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål (ind + ud) | Pris pr. spørgsmål |
+|---|---|---|---|---|---|---|
+| Kun `run_sql` | 31 (77,5 %) | 62-88 % | 33 | 4,2 | 17.252 + 1.160 | $0,0015 |
+| Kun `query_entity` | 37 (92,5 %) | 80-97 % | 38 | 3,4 | 15.891 + 553 | $0,0013 |
+| **Begge** | **38 (95,0 %)** | 83-99 % | 39 | 3,4 | 16.488 + 537 | $0,0014 |
+
+"Rigtige svar" er den automatiske bedømmelse. Bagefter er alle forkerte svar læst igennem. q15 var rigtigt i alle tre designs, men skrevet som en hel sætning i stedet for kun koden, og q25 var rigtigt med andre ord. Bedømmelsen er ikke ændret bagefter, så begge tal står her.
+
+**Det viser målingen:**
+
+- **Reglerne er vigtigere end SQL.** De 7 reelle fejl med ren SQL handler alle om forretningsregler, der ikke står i databasen: hvad der tæller som en åben ordre, hvad "på hold" er, og hvornår en faktura er forfalden. Modellen skrev gyldig SQL, men svarede på et andet spørgsmål. Den fandt 855 åbne ordrer, hvor der er 335.
+- **Fejlene ligner rigtige svar.** Kun ét af de 7 var et "ved ikke". De andre så ud som almindelige svar.
+- **`query_entity` kan ikke alt.** De to reelle fejl (q24 og q33) kræver beregninger, værktøjet ikke har. Her svarede modellen "ved ikke" i stedet for at gætte. Med `run_sql` ved siden af løste den begge, men talte til gengæld forkert i q30.
+- **Anbefaling: begge værktøjer** til analytikere og kun `query_entity` til alle andre.
+
+Forskellen mellem `run_sql` og de to andre er stor, men 40 spørgsmål er få. Parvis test (McNemar) af `run_sql` mod begge giver p = 0,04 med den automatiske bedømmelse og 0,07 efter gennemlæsning. Mellem `query_entity` og begge er der ingen målbar forskel.
 
 ### Sådan måles der
 
@@ -285,6 +309,7 @@ Kørslen kræver `OPENROUTER_API_KEY` i `.env` og kan genoptages med `--resume`.
 
 - **Databasen kom ikke igen, da Docker genstartede.** Docker Desktop genstartede midt i en testkørsel. Serveren og siden startede igen af sig selv, men databasen manglede `restart: unless-stopped`. Nu kommer alle tre igen.
 - **Et eksempel på læringssiden var for tungt.** Opslaget, der finder en ordre med forkert `TOTBEL`, gennemgik alle ordrelinjer og ramte serverens tidsgrænse på en travl computer. Nu ser det kun på de nyeste ordrer.
+- **Bedømmelsen var for streng på to spørgsmål.** q15 og q25 krævede en bestemt ordlyd, så rigtige svar talte som forkerte. Det sås først ved gennemlæsning. Spørgsmålene burde have sagt, hvilken form svaret skulle have.
 - **Tre målinger skrev til samme fil.** Filnavnet var kun tidspunktet i sekunder, så tre modeller, der blev prøvet samtidig, blev blandet sammen. Nu står modellen i navnet, og en fil kan ikke overskrives.
 
 ## Kendte begrænsninger
@@ -292,7 +317,8 @@ Kørslen kræver `OPENROUTER_API_KEY` i `.env` og kan genoptages med `--resume`.
 - Læringssiden har ikke noget login. Alle, der kan åbne den, kan vælge enhver rolle. Derfor lytter den kun på `127.0.0.1` og må ikke lægges på nettet.
 - Chatten bruger en lille, billig model og kan svare forkert. Tallene kommer fra serveren, men modellen kan misforstå spørgsmålet.
 
-- Evalueringen er bygget, men ikke kørt. Vi ved altså endnu ikke, hvilket design der er bedst.
+- Evalueringen er kørt én gang med én lille model. En større model eller en ny kørsel kan give andre tal.
+- Designet med ren SQL har ikke adgang til `explain_business_rule`. Målingen viser derfor værdien af regler og semantisk lag samlet, ikke af hver del for sig.
 - 40 spørgsmål giver stor usikkerhed: ved 50 % rigtige går 95 %-intervallet fra 35 % til 65 %. Små forskelle mellem designs siger derfor ikke noget.
 - Spørgsmål og facit er skrevet af samme forfatter som det semantiske lag. Det kan favorisere `query_entity`. Omvendt kan mindst to spørgsmål (q24 om `TOTBEL` og q33 om betalingstid) ikke besvares direkte med `query_entity`.
 - HTTP-svar er altid JSON, aldrig SSE. Serveren har ingen fremskridtsbeskeder eller forespørgsler til klienten, så det er tilladt, men lange forespørgsler giver ingen mellemliggende besked.
@@ -301,5 +327,5 @@ Kørslen kræver `OPENROUTER_API_KEY` i `.env` og kan genoptages med `--resume`.
 - SQL-vagten er en positivliste over funktioner. En legitim analyse, der bruger en funktion uden for listen, bliver afvist og skal skrives om, eller listen skal udvides.
 - `run_sql` kan ikke læse `SELECT *` fra `ORD_HDR`, fordi bemærkningsfeltet er fritekst. Kolonnerne skal skrives ud.
 - Revisionsloggen gemmer argumenterne uændret. En finance-bruger, der slår et CPR-nummer op, efterlader det i loggen. Det er bevidst, for loggen er et sikkerhedsspor, men loggen skal derfor beskyttes som persondata.
-- Claude Desktop er sat op som beskrevet i quickstart, men testene bruger SDK'et som klient. Der er endnu ingen GIF.
+- Opsætningen til Claude Desktop er afprøvet med SDK'et som klient, ikke i selve programmet. Der er endnu ingen GIF.
 - `explain_business_rule` rangerer afsnit efter ordoverlap. Det er forudsigeligt og hurtigt, men forstår ikke omskrivninger, der ikke står i synonymlisten.
