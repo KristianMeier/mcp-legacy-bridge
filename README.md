@@ -17,6 +17,19 @@ docker compose up -d --build
 
 Åbn derefter http://localhost:8088. Første gang tager det nogle minutter, fordi images skal bygges og 50.000 ordrer indlæses.
 
+### Ny computer, eller Docker er slettet
+
+Alt, der skal til, ligger i repoet. Databasen gemmes ikke som en fil, men bygges af [generate.py](legacy_db/generate.py), som laver præcis de samme kunder og ordrer hver gang. Sletter du images og volumes, så kør `docker compose up -d --build` igen. På en ny computer:
+
+```powershell
+git clone https://github.com/KristianMeier/mcp-legacy-bridge.git
+cd mcp-legacy-bridge
+Copy-Item .env.example .env
+docker compose up -d --build
+```
+
+Kun to ting følger ikke med: nøglen til OpenRouter, som skrives i `.env` på hver computer, og revisionsloggen, som starter forfra.
+
 Siden viser med rigtige kald til serveren og databasen:
 
 - den samme ordre, som den står i tabellerne, og som AI'en får den
@@ -254,7 +267,7 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 
 ## Resultater
 
-Målt 12. december 2026 med Claude Haiku 5.5 gennem OpenRouter, effort `medium`, én gang pr. spørgsmål. Hele målingen kostede 0,17 dollars.
+Målt 12. december 2026 med Claude Haiku 5.5 gennem OpenRouter, effort `medium`, én gang pr. spørgsmål. Hele målingen kostede 0,17 dollars. Alle svar og værktøjskald ligger i [eval/results/](eval/results/).
 
 | Design | Rigtige svar (af 40) | 95 %-interval | Efter gennemlæsning | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål (ind + ud) | Pris pr. spørgsmål |
 |---|---|---|---|---|---|---|

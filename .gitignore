@@ -15,11 +15,10 @@ dist/
 api_keys.json
 audit/
 *.jsonl
-!eval/questions.jsonl
-inspector-catalog.json
 
-# Evaluering: rå kørsler kan indeholde modelsvar med data fra databasen
+# Evaluering: prøvekørsler er lokale. Den måling, README bygger på, er gemt.
 eval/runs/
+!eval/results/*.jsonl
 
 # Editor/OS
 .idea/
