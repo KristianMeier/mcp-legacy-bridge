@@ -2,7 +2,7 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: alle seks faser er færdige. Med det semantiske lag og forretningsreglerne svarede modellen rigtigt på 38 af 40 spørgsmål mod 31 af 40 med ren SQL-adgang. Se [Resultater](#resultater).
+> Status: alle seks faser er færdige. Med det semantiske lag og forretningsreglerne svarede modellen rigtigt på 38 af 40 spørgsmål mod 31 af 40 med ren SQL-adgang. Se [Resultater](#resultater). Projektet er på pause, og de næste trin står i [HANDOVER.md](HANDOVER.md).
 
 ![Læringssiden: den rå ordre fra 2004 ved siden af den oversatte](docs/laeringsside.png)
 
