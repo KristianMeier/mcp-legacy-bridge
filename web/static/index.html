@@ -84,12 +84,12 @@
 
   <section id="chat" class="part">
     <h2>Spørg selv</h2>
-    <p class="intro" id="chat-intro">Her vælger Claude selv, hvilke værktøjer den vil bruge. Du kan se hvert kald undervejs.</p>
+    <p class="intro" id="chat-intro">Her vælger en rigtig AI selv, hvilke værktøjer den vil bruge. Du kan se hvert kald undervejs.</p>
     <div id="chat-off" class="off" hidden>
       <p>Chatten er slukket, fordi der ikke er en API-nøgle. Alt andet på siden virker uden. Sådan tænder du den:</p>
       <ol>
-        <li>Lav en nøgle på console.anthropic.com. Hvert spørgsmål koster lidt.</li>
-        <li>Skriv nøglen efter <code>ANTHROPIC_API_KEY=</code> i filen <code>.env</code> i projektets mappe.</li>
+        <li>Lav en nøgle på openrouter.ai, og sæt et loft på den. Hvert spørgsmål koster lidt.</li>
+        <li>Skriv nøglen efter <code>OPENROUTER_API_KEY=</code> i filen <code>.env</code> i projektets mappe.</li>
         <li>Kør <code>docker compose up -d web</code>, og genindlæs siden.</li>
       </ol>
     </div>
@@ -104,7 +104,7 @@
         </select>
         <label for="chat-text">Dit spørgsmål</label>
         <textarea id="chat-text" rows="2" maxlength="2000" required>Hvor mange fakturaer er forfaldne, og hvad er de værd i alt?</textarea>
-        <button type="submit" class="primary" id="chat-send">Spørg Claude</button>
+        <button type="submit" class="primary" id="chat-send">Spørg AI'en</button>
       </form>
     </div>
   </section>
@@ -114,7 +114,7 @@
     <p class="intro">Projektet kører som flere små, adskilte programmer i Docker. Læringssiden kan ikke nå databasen direkte. Den skal gennem serveren.</p>
     <ol class="chain">
       <li><strong>Din browser</strong><span>Viser siden. Har ingen nøgler.</span></li>
-      <li><em>HTTP</em><strong>web</strong><span>Læringssiden. Har nøglerne og taler med Claude, når chatten er tændt.</span></li>
+      <li><em>HTTP</em><strong>web</strong><span>Læringssiden. Har nøglerne og taler med AI'en, når chatten er tændt.</span></li>
       <li><em>MCP</em><strong>server</strong><span>Selve projektet. Kender reglerne og rollerne og skriver loggen.</span></li>
       <li><em>SQL</em><strong>db</strong><span>Databasen fra 2004. Serverens bruger kan kun læse.</span></li>
     </ol>

@@ -29,7 +29,7 @@ def keycloak_token() -> str:
     if not secret:
         pytest.skip("MCP_KEYCLOAK_TEST_SECRET er ikke sat")
     try:
-        r = httpx.post(f"{ISSUER}/protocol/openid-connect/token", timeout=5,
+        r = httpx.post(f"{ISSUER}/protocol/openid-connect/token", timeout=30,
                        data={"grant_type": "client_credentials", "client_id": "mcp-test", "client_secret": secret})
     except httpx.HTTPError:
         pytest.skip("Keycloak kører ikke (docker compose --profile auth up -d keycloak)")

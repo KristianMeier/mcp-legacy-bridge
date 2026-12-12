@@ -12,7 +12,7 @@ import pytest
 pytest.importorskip("anthropic", reason="kræver uv sync --group eval")
 
 from eval.facit import Question, all_facit, grade, load_questions, tie_check  # noqa: E402
-from eval.run import DESIGNS, MAX_TURNS, raw_schema, report, run_question, to_anthropic_tools, wilson  # noqa: E402
+from eval.run import DESIGNS, MAX_TURNS, new_run, raw_schema, report, run_question, to_anthropic_tools, wilson  # noqa: E402
 from mcp_legacy.db.semantic import SemanticLayer  # noqa: E402
 from tests.test_business import TOP5_FACIT_SQL  # noqa: E402
 
@@ -73,7 +73,7 @@ async def test_raw_schema_hides_personal_data():
 
 
 def reply(stop, *content):
-    u = NS(input_tokens=10, output_tokens=5, cache_creation_input_tokens=100, cache_read_input_tokens=None)
+    u = NS(input_tokens=10, output_tokens=5, cache_creation_input_tokens=100, cache_read_input_tokens=None, cost=0.5)
     return NS(stop_reason=stop, content=list(content), usage=u)
 
 
@@ -113,7 +113,7 @@ async def test_loop_returns_results_and_sums_usage():
     )
     res = await ask(claude)
     assert (res["answer"], res["status"], len(res["calls"])) == (335, "ok", 2)
-    assert res["usage"] == {"requests": 2, "input": 20, "cache_write": 200, "cache_read": 0, "output": 10}
+    assert res["usage"] == {"requests": 2, "input": 20, "cache_write": 200, "cache_read": 0, "output": 10, "cost": 1.0}
     _, assistant, user = claude.requests[1]["messages"]
     assert assistant["content"][0] is thinking  # thinking-blokke sendes uændret tilbage
     assert [r["tool_use_id"] for r in user["content"]] == ["a", "b"]  # samlet i én besked
@@ -145,14 +145,20 @@ def test_designs_only_expose_their_own_tools():
 
 
 def test_report_keeps_api_errors_out_of_the_score():
-    usage = {"input": 1000, "output": 100, "cache_write": 0, "cache_read": 0, "requests": 1}
+    usage = {"input": 1000, "output": 100, "cache_write": 0, "cache_read": 0, "requests": 1, "cost": 0.003}
     base = {"design": "sql", "repeat": 0, "calls": [{}], "usage": usage, "status": "ok"}
     rows = [{**base, "id": "q01", "correct": True}, {**base, "id": "q02", "correct": False},
             {**base, "id": "q03", "correct": False, "status": "api_error", "usage": {}}]
-    text = report({"model": "claude-sonnet-5-5", "effort": "medium", "date": "d", "repeat": 1}, rows)
+    text = report({"model": "m", "effort": "medium", "date": "d", "repeat": 1}, rows)
     assert "1 af 2 (50 %)" in text and "$0,0030" in text and "1 spørgsmål mangler" in text and "forkerte q02" in text
     assert json.dumps(wilson(20, 40))  # 35-65 %
     assert [round(x, 2) for x in wilson(20, 40)] == [0.35, 0.65]
+
+
+def test_two_runs_never_share_a_file(tmp_path):
+    first, second = (new_run({"model": m}, tmp_path) for m in ("a/haiku", "b/glm:free"))
+    assert first != second and ":" not in second.name
+    assert json.loads(first.read_text())["meta"]["model"] == "a/haiku"
 
 
 # Facit og det semantiske lag er skrevet hver for sig. De skal give samme tal.

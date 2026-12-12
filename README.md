@@ -2,7 +2,7 @@
 
 En MCP-server, skrevet fra bunden uden SDK, der giver en LLM sikker læseadgang til et rodet ordre- og kundesystem fra 2004.
 
-> Status: fase 1-5 er færdige. Fase 6 er bygget og testet, men selve målingen mod Claude er ikke kørt endnu. Se [Resultater](#resultater).
+> Status: fase 1-5 er færdige. Fase 6 er bygget og testet, men selve målingen er ikke kørt endnu. Se [Resultater](#resultater).
 
 ![Læringssiden: den rå ordre fra 2004 ved siden af den oversatte](docs/laeringsside.png)
 
@@ -23,7 +23,7 @@ Siden viser med rigtige kald til serveren og databasen:
 - et spørgsmål hele vejen fra Claude til databasen, og hvad svaret var blevet, hvis AI'en gættede
 - hvad tre roller ser, når de slår samme kunde op
 - angreb, som serveren afviser, og revisionsloggen, hvor de bliver skrevet ned
-- en chat, hvor Claude selv vælger værktøjer. Den er slukket, indtil `ANTHROPIC_API_KEY` står i `.env`, og du har kørt `docker compose up -d web`. Den koster penge.
+- en chat, hvor en AI selv vælger værktøjer. Den er slukket, indtil `OPENROUTER_API_KEY` står i `.env`, og du har kørt `docker compose up -d web`. Et spørgsmål koster under 1 cent med standardmodellen, Claude Haiku 5.5. Skift model med `CHAT_MODEL`.
 
 I gennemgangen er Claudes valg skrevet på forhånd. Alt efter det er ægte.
 
@@ -32,7 +32,7 @@ flowchart LR
     B["Browser"] -->|HTTP| W["web<br/>siden og chatten"]
     W -->|MCP med API-nøgle| V["server<br/>mcp-legacy-bridge"]
     V -->|SQL, kun læsning| D[("db<br/>Postgres")]
-    W -.->|kun chatten| AI["Claude API"]
+    W -.->|kun chatten| AI["OpenRouter<br/>Claude Haiku 5.5"]
     N["keys<br/>laver nøgler én gang"] -.-> W
     N -.->|kun hash| V
     I["seed<br/>indlæser data én gang"] -.-> D
@@ -241,7 +241,7 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 
 ## Resultater
 
-> **Ikke målt endnu.** Målingen kræver en API-nøgle til Claude. Tabellen udfyldes kun med målte tal, så der står heller ingen eksempeltal.
+> **Ikke målt endnu.** Opsætningen er prøvet på 5 spørgsmål, men den fulde måling mangler. Tabellen udfyldes kun med målte tal, så der står heller ingen eksempeltal.
 
 | Design | Rigtige svar (af 40) | Værktøjskald pr. spørgsmål | Tokens pr. spørgsmål |
 |---|---|---|---|
@@ -251,7 +251,7 @@ Data er syntetiske: CPR-numrene fejler med vilje modulus 11-kontrollen, og e-mai
 
 ### Sådan måles der
 
-Claude får 40 [forretningsspørgsmål](eval/questions.yaml) i hvert design og kalder den rigtige server over stdio. Facit er håndskrevet SQL mod de rå tabeller efter systembeskrivelsen, uden om det semantiske lag. Svarene er JSON og bedømmes af kode, ikke af en model. Beløb må afvige 0,2 % (mindst 1 kr.), mens antal og lister skal være præcise.
+Modellen (Claude Haiku 5.5 gennem OpenRouter) får 40 [forretningsspørgsmål](eval/questions.yaml) i hvert design og kalder den rigtige server over stdio. Facit er håndskrevet SQL mod de rå tabeller efter systembeskrivelsen, uden om det semantiske lag. Svarene er JSON og bedømmes af kode, ikke af en model. Beløb må afvige 0,2 % (mindst 1 kr.), mens antal og lister skal være præcise.
 
 | Design | Værktøjer | Ekstra i prompten |
 |---|---|---|
@@ -265,10 +265,10 @@ Alle tre bruger rollen `analyst`, samme model og samme prompt i øvrigt. Beskriv
 uv sync --group eval
 uv run --group eval python -m eval.facit           # viser facit, gratis
 uv run --group eval python -m eval.run --dry-run   # viser opsætningen, gratis
-uv run --group eval python -m eval.run             # 120 kørsler, koster penge
+uv run --group eval python -m eval.run             # 120 kørsler, ca. 0,20 dollars
 ```
 
-Kørslen kræver `ANTHROPIC_API_KEY` i `.env` og kan genoptages med `--resume`. Den skriver den færdige tabel med 95 %-intervaller.
+Kørslen kræver `OPENROUTER_API_KEY` i `.env` og kan genoptages med `--resume`. Vælg en anden model med `--model`. Prisen er den, OpenRouter faktisk trækker. Den skriver den færdige tabel med 95 %-intervaller.
 
 ## Hvad gik galt
 
@@ -285,11 +285,12 @@ Kørslen kræver `ANTHROPIC_API_KEY` i `.env` og kan genoptages med `--resume`. 
 
 - **Databasen kom ikke igen, da Docker genstartede.** Docker Desktop genstartede midt i en testkørsel. Serveren og siden startede igen af sig selv, men databasen manglede `restart: unless-stopped`. Nu kommer alle tre igen.
 - **Et eksempel på læringssiden var for tungt.** Opslaget, der finder en ordre med forkert `TOTBEL`, gennemgik alle ordrelinjer og ramte serverens tidsgrænse på en travl computer. Nu ser det kun på de nyeste ordrer.
+- **Tre målinger skrev til samme fil.** Filnavnet var kun tidspunktet i sekunder, så tre modeller, der blev prøvet samtidig, blev blandet sammen. Nu står modellen i navnet, og en fil kan ikke overskrives.
 
 ## Kendte begrænsninger
 
 - Læringssiden har ikke noget login. Alle, der kan åbne den, kan vælge enhver rolle. Derfor lytter den kun på `127.0.0.1` og må ikke lægges på nettet.
-- Chatten er testet med en falsk Claude, men ikke med en rigtig API-nøgle.
+- Chatten bruger en lille, billig model og kan svare forkert. Tallene kommer fra serveren, men modellen kan misforstå spørgsmålet.
 
 - Evalueringen er bygget, men ikke kørt. Vi ved altså endnu ikke, hvilket design der er bedst.
 - 40 spørgsmål giver stor usikkerhed: ved 50 % rigtige går 95 %-intervallet fra 35 % til 65 %. Små forskelle mellem designs siger derfor ikke noget.

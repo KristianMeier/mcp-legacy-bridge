@@ -1,9 +1,9 @@
-"""Chatten: Claude vælger selv værktøjer, og MCP-serveren udfører dem.
+"""Chatten: modellen vælger selv værktøjer, og MCP-serveren udfører dem.
 
 Sløjfen er hele idéen bag en AI-agent:
-  1. Send spørgsmålet og listen over værktøjer til Claude.
-  2. Beder Claude om et værktøj, så kald MCP-serveren, og send svaret tilbage.
-  3. Gentag, indtil Claude svarer med tekst.
+  1. Send spørgsmålet og listen over værktøjer til modellen.
+  2. Beder modellen om et værktøj, så kald MCP-serveren, og send svaret tilbage.
+  3. Gentag, indtil modellen svarer med tekst.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ class Chat:
         conversation_id, conv = self.open(conversation_id, role)
         yield {"type": "start", "conversation": conversation_id}
         if conv.busy:
-            yield {"type": "error", "message": "Claude er stadig i gang med det forrige spørgsmål."}
+            yield {"type": "error", "message": "AI'en er stadig i gang med det forrige spørgsmål."}
             return
         conv.busy = True
         try:
@@ -65,13 +65,13 @@ class Chat:
         except McpUnavailable:
             yield {"type": "error", "message": "MCP-serveren svarer ikke. Tjek, at den kører: docker compose ps"}
         except anthropic.AuthenticationError:
-            yield {"type": "error", "message": "API-nøglen blev afvist. Ret ANTHROPIC_API_KEY i .env, og kør: docker compose up -d web"}
+            yield {"type": "error", "message": "API-nøglen blev afvist. Ret OPENROUTER_API_KEY i .env, og kør: docker compose up -d web"}
         except anthropic.RateLimitError:
-            yield {"type": "error", "message": "Grænsen for antal kald til Claude er nået. Vent lidt, og prøv igen."}
+            yield {"type": "error", "message": "Grænsen for antal kald hos OpenRouter er nået. Vent lidt, og prøv igen."}
         except anthropic.APIStatusError as exc:
-            yield {"type": "error", "message": f"Claude svarede med en fejl ({exc.status_code}). Se kontoens saldo og modelnavnet i .env."}
+            yield {"type": "error", "message": f"OpenRouter svarede med en fejl ({exc.status_code}). Tjek saldoen hos OpenRouter og CHAT_MODEL i .env."}
         except anthropic.APIConnectionError:
-            yield {"type": "error", "message": "Der er ingen forbindelse til Claude. Tjek internettet."}
+            yield {"type": "error", "message": "Der er ingen forbindelse til OpenRouter. Tjek internettet."}
         finally:
             conv.busy = False
 
@@ -86,9 +86,7 @@ class Chat:
         messages = [*conv.messages, {"role": "user", "content": text}]
 
         for _ in range(MAX_TURNS):
-            # fallbacks: afviser modellens sikkerhedsfilter et spørgsmål, prøver
-            # API'et selv en anden model i samme kald.
-            response = await self.claude.beta.messages.create(
+            response = await self.claude.messages.create(
                 model=self.model,
                 max_tokens=16000,
                 system=SYSTEM.format(today=date.today().isoformat()),
@@ -96,8 +94,6 @@ class Chat:
                 messages=messages,
                 output_config={"effort": "medium"},
                 cache_control={"type": "ephemeral"},
-                betas=["server-side-fallback-2026-07-01"],
-                fallbacks="default",
             )
             messages.append({"role": "assistant", "content": response.content})
 
@@ -116,13 +112,13 @@ class Chat:
                 continue
 
             if response.stop_reason == "refusal":
-                yield {"type": "error", "message": "Claude ville ikke svare på det spørgsmål. Prøv at formulere det anderledes."}
+                yield {"type": "error", "message": "AI'en ville ikke svare på det spørgsmål. Prøv at formulere det anderledes."}
                 return
             answer = "".join(b.text for b in response.content if b.type == "text").strip()
             if response.stop_reason == "max_tokens":
                 answer += "\n\n(Svaret blev for langt og er klippet af.)"
             conv.messages = messages
-            yield {"type": "answer", "text": answer or "Claude svarede ikke med tekst. Prøv igen."}
+            yield {"type": "answer", "text": answer or "AI'en svarede ikke med tekst. Prøv igen."}
             return
 
-        yield {"type": "error", "message": f"Claude brugte {MAX_TURNS} runder uden at blive færdig. Prøv et mere afgrænset spørgsmål."}
+        yield {"type": "error", "message": f"AI'en brugte {MAX_TURNS} runder uden at blive færdig. Prøv et mere afgrænset spørgsmål."}

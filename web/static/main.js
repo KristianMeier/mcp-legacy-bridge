@@ -384,14 +384,14 @@ async function startChat() {
     const text = $("#chat-text").value.trim();
     if (!text || send.disabled) return;
     $("#chat-text").value = "";
-    const wait = el("p", { class: "wait" }, "Claude arbejder ...");
+    const wait = el("p", { class: "wait" }, "AI'en arbejder ...");
     talk.append(el("p", { class: "mine" }, text), wait);
     let call = null;
 
     const onEvent = (e) => {
       if (e.type === "start") conversation = e.conversation;
       if (e.type === "tool_call") {
-        call = el("details", { class: "call" }, el("summary", {}, `Claude bruger ${e.tool}`), el("pre", { tabindex: "0" }, pretty(e.arguments)));
+        call = el("details", { class: "call" }, el("summary", {}, `AI'en bruger ${e.tool}`), el("pre", { tabindex: "0" }, pretty(e.arguments)));
         wait.before(call);
       }
       if (e.type === "tool_result") {

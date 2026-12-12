@@ -27,6 +27,14 @@ def params(role: str = "analyst") -> StdioServerParameters:
     )
 
 
+@pytest.fixture(scope="module", autouse=True)
+async def warm_server():
+    """Start serveren én gang først. SDK'et venter højst 10 sekunder på proben og
+    falder ellers tilbage til den gamle protokol, hvis første opstart er langsom."""
+    async with Client(params(), mode="legacy"):
+        pass
+
+
 @pytest.mark.parametrize(
     "mode,expected_version",
     [("auto", MODERN), ("legacy", LEGACY), (MODERN, MODERN)],

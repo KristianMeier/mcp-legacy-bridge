@@ -1,6 +1,6 @@
 """Læringssiden: viser browseren, hvad MCP-serveren gør.
 
-Browseren taler kun med denne tjeneste. Nøglerne til MCP-serveren og Claude
+Browseren taler kun med denne tjeneste. Nøglerne til MCP-serveren og OpenRouter
 bliver her og sendes aldrig til browseren.
 """
 
@@ -12,7 +12,6 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-import anthropic
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -23,6 +22,7 @@ from starlette.staticfiles import StaticFiles
 
 from web.chat import Chat
 from web.demos import DEMOS, PICKS
+from web.llm import DEFAULT_MODEL, make_client
 from web.mcp_client import McpClient, McpUnavailable
 
 STATIC = Path(__file__).with_name("static")
@@ -128,7 +128,7 @@ async def chat(request: Request) -> Response:
     data = await body(request)
     service: Chat | None = request.app.state.chat
     if service is None:
-        return JSONResponse({"error": "Chatten er slukket, fordi ANTHROPIC_API_KEY mangler i .env."}, 503)
+        return JSONResponse({"error": "Chatten er slukket, fordi OPENROUTER_API_KEY mangler i .env."}, 503)
     text = data.get("text")
     if not isinstance(text, str) or not text.strip() or len(text) > 2000:
         raise BadInput("Skriv et spørgsmål på højst 2.000 tegn.")
@@ -177,9 +177,7 @@ class SecurityHeaders:
 
 def create_app(mcp: McpClient | None = None, claude: Any = None, audit_path: str | None = None) -> Starlette:
     mcp = mcp or McpClient(os.environ.get("MCP_URL", "http://127.0.0.1:8765/mcp"), os.environ.get("MCP_KEYS_FILE", "keys.json"))
-    key = os.environ.get("ANTHROPIC_API_KEY", "").strip()
-    if claude is None and key:
-        claude = anthropic.AsyncAnthropic(api_key=key)
+    claude = claude or make_client()
 
     @asynccontextmanager
     async def lifespan(app: Starlette):
@@ -205,7 +203,7 @@ def create_app(mcp: McpClient | None = None, claude: Any = None, audit_path: str
         lifespan=lifespan,
     )
     app.state.mcp = mcp
-    app.state.chat = Chat(mcp, claude, os.environ.get("CHAT_MODEL", "claude-opus-5-5")) if claude else None
+    app.state.chat = Chat(mcp, claude, os.environ.get("CHAT_MODEL") or DEFAULT_MODEL) if claude else None
     app.state.audit_path = audit_path or os.environ.get("AUDIT_LOG", "audit/audit.jsonl")
     app.state.orders = None
     return app

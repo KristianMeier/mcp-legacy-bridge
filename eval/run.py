@@ -1,8 +1,8 @@
 """Måler tre værktøjsdesigns: kun run_sql, kun query_entity og begge dele.
 
-Claude får hvert af de 40 spørgsmål og kalder den rigtige MCP-server over stdio
+Modellen får hvert af de 40 spørgsmål og kalder den rigtige MCP-server over stdio
 gennem det officielle SDK. Svarene bedømmes mod facit (eval/facit.py). Vi måler
-rigtige svar, værktøjskald og tokens.
+rigtige svar, værktøjskald, tokens og pris.
 
     uv run --group eval python -m eval.run --dry-run     # gratis: viser opsætningen
     uv run --group eval python -m eval.run               # kører alt, koster penge
@@ -19,6 +19,7 @@ import asyncio
 import json
 import math
 import os
+import re
 import statistics
 import sys
 import time
@@ -35,15 +36,12 @@ from mcp import Client, StdioServerParameters
 from eval.facit import ANSWER_SCHEMA, Question, all_facit, grade, load_questions
 from mcp_legacy.config import load_dotenv
 from mcp_legacy.db.semantic import SemanticLayer
+from web.llm import DEFAULT_MODEL, make_client
 
 ROOT = Path(__file__).resolve().parent.parent
 RUNS = ROOT / "eval" / "runs"
-DEFAULT_MODEL = "claude-sonnet-5-5"
 EFFORT = "medium"
 MAX_TURNS = 20
-
-# Dollar pr. million tokens: input, output, cache-skrivning (5 min), cache-læsning.
-PRICES = {"claude-sonnet-5-5": (2.00, 10.00, 2.50, 0.10)}
 
 SEMANTIC_TOOLS = ("list_business_entities", "describe_entity", "query_entity", "explain_business_rule")
 
@@ -116,8 +114,6 @@ async def run_question(
     answer, status = None, "max_turns"
 
     for _ in range(MAX_TURNS):
-        # Serverens fallback til en anden model er bevidst ikke slået til: så
-        # ville vi måle to modeller. Afslag registreres i stedet som "refusal".
         response = await claude.messages.create(
             model=model,
             max_tokens=16000,
@@ -133,6 +129,8 @@ async def run_question(
         usage["cache_write"] += response.usage.cache_creation_input_tokens or 0
         usage["cache_read"] += response.usage.cache_read_input_tokens or 0
         usage["output"] += response.usage.output_tokens
+        # Dollar, som OpenRouter faktisk trak for kaldet.
+        usage["cost"] += getattr(response.usage, "cost", None) or 0
 
         if response.stop_reason == "tool_use":
             # Hele indholdet skal med tilbage, også thinking-blokke.
@@ -191,12 +189,21 @@ async def raw_schema(dsn: str, layer: SemanticLayer) -> str:
 
 def server_params() -> StdioServerParameters:
     # Samme rolle i alle designs, så kun værktøjerne er forskellige. Serveren
-    # får ikke API-nøglen til Claude.
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ANTHROPIC_")}
+    # får ikke nøglen til OpenRouter.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("OPENROUTER_", "ANTHROPIC_"))}
     env.update({"MCP_LEGACY_ROLE": "analyst", "MCP_LEGACY_DEBUG_TOOLS": "0", "PYTHONIOENCODING": "utf-8"})
     return StdioServerParameters(
         command=sys.executable, args=["-m", "mcp_legacy", "stdio", "--log-level", "WARNING"], env=env, cwd=str(ROOT),
     )
+
+
+def new_run(meta: dict[str, Any], folder: Path = RUNS) -> Path:
+    """Ny resultatfil. "x" fejler i stedet for at skrive oven i en anden kørsel."""
+    name = re.sub(r"[^\w.-]", "-", meta["model"].split("/")[-1])
+    path = folder / f"{datetime.now():%Y%m%d-%H%M%S}-{name}.jsonl"
+    with path.open("x", encoding="utf-8") as f:
+        f.write(json.dumps({"meta": meta}) + "\n")
+    return path
 
 
 def read_run(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -235,8 +242,9 @@ async def main_async(args: argparse.Namespace) -> int:
                 print(f"== {d.key}: {[t['name'] for t in tools]}\n{system}\n")
             print(f"{total} kørsler med {model}, effort {EFFORT}. Intet er sendt til API'et.")
             return 0
-        if not os.environ.get("ANTHROPIC_API_KEY"):
-            print("ANTHROPIC_API_KEY mangler i .env.", file=sys.stderr)
+        client = make_client(max_retries=5)
+        if client is None:
+            print("OPENROUTER_API_KEY mangler i .env.", file=sys.stderr)
             return 2
 
         RUNS.mkdir(parents=True, exist_ok=True)
@@ -251,14 +259,13 @@ async def main_async(args: argparse.Namespace) -> int:
                 raise SystemExit(f"Kan ikke genoptage, opsætningen er ændret: {changed}")
             done = {(r["design"], r["id"], r["repeat"]) for r in old if r["status"] != "api_error"}
         else:
-            path = RUNS / f"{datetime.now():%Y%m%d-%H%M%S}.jsonl"
-            path.write_text(json.dumps({"meta": meta}) + "\n", encoding="utf-8")
+            path = new_run(meta)
 
         jobs = [(d, q, r) for r in range(args.repeat) for q in questions for d in designs if (d.key, q.id, r) not in done]
         gate = asyncio.Semaphore(args.concurrency)
         finished = 0
 
-        async with anthropic.AsyncAnthropic(max_retries=5) as claude:
+        async with client as claude:
 
             async def one(d: Design, q: Question, rep: int) -> None:
                 nonlocal finished
@@ -294,15 +301,7 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
     p = k / n
     centre = (p + z * z / (2 * n)) / (1 + z * z / n)
     half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-    return centre - half, centre + half
-
-
-def cost(usage: dict[str, int], model: str) -> float | None:
-    if model not in PRICES:
-        return None
-    i, o, w, r = PRICES[model]
-    return (usage.get("input", 0) * i + usage.get("output", 0) * o
-            + usage.get("cache_write", 0) * w + usage.get("cache_read", 0) * r) / 1e6
+    return max(0.0, centre - half), min(1.0, centre + half)
 
 
 def _da(x: float, digits: int = 0) -> str:
@@ -328,8 +327,7 @@ def report(meta: dict[str, Any], rows: list[dict[str, Any]]) -> str:
         k, n = sum(r["correct"] for r in ok), len(ok)
         lo, hi = wilson(k, n)
         inputs = [sum(r["usage"].get(x, 0) for x in ("input", "cache_write", "cache_read")) for r in ok]
-        prices = [cost(r["usage"], meta["model"]) for r in ok]
-        price = f"${_da(statistics.mean(prices), 4)}" if None not in prices else "ukendt"
+        price = f"${_da(statistics.mean(r['usage'].get('cost', 0) for r in ok), 4)}"
         out.append(
             f"| {d.title} | {k} af {n} ({_da(100 * k / n)} %) | {_da(100 * lo)}-{_da(100 * hi)} % "
             f"| {_da(statistics.mean(len(r['calls']) for r in ok), 1)} | {_da(statistics.mean(inputs))} "
@@ -337,7 +335,8 @@ def report(meta: dict[str, Any], rows: list[dict[str, Any]]) -> str:
         )
         wrong = sorted({r["id"] for r in ok if not r["correct"]})
         notes.append(f"{d.title}: forkerte {', '.join(wrong) or 'ingen'}. Status: {dict(Counter(r['status'] for r in ok))}.")
-    return "\n".join([*out, "", *(f"- {n}" for n in notes)])
+    total = sum(r["usage"].get("cost", 0) for r in rows)
+    return "\n".join([*out, "", *(f"- {n}" for n in notes), f"- Pris i alt: ${_da(total, 3)}."])
 
 
 def main() -> int:

@@ -78,7 +78,7 @@ def browser(app) -> httpx.AsyncClient:
 
 @pytest.fixture
 async def page(mcp, monkeypatch):
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     async with browser(create_app(mcp, audit_path=str(mcp.folder / "audit.jsonl"))) as client:
         yield client
 
@@ -160,7 +160,7 @@ async def test_keys_never_reach_the_browser(page, mcp):
 @pytest.fixture
 async def offline(tmp_path, monkeypatch):
     """Siden uden en MCP-server bag sig."""
-    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     ensure_demo_keys(tmp_path / "api_keys.json", tmp_path / "keys.json")
 
     def down(request):
@@ -195,7 +195,7 @@ async def test_clear_messages_when_something_is_missing(offline):
     assert (await offline.get("/api/audit")).json() == []
     assert (await offline.get("/api/status")).json() == {"chat": False, "model": None}
     reply = await offline.post("/api/chat", json={"role": "support", "text": "Hej"})
-    assert reply.status_code == 503 and "ANTHROPIC_API_KEY" in reply.json()["error"]
+    assert reply.status_code == 503 and "OPENROUTER_API_KEY" in reply.json()["error"]
 
 
 def test_the_page_fits_its_own_security_policy():
@@ -212,6 +212,32 @@ def test_images_leave_secrets_out():
     assert {".env", ".git"} <= set(ignored) and any("api_keys" in line for line in ignored)
 
 
+# --- Forbindelsen til OpenRouter --------------------------------------------------
+
+
+async def test_only_the_openrouter_key_is_sent_to_openrouter(monkeypatch):
+    import httpx2  # SDK'ets egen udgave af httpx
+
+    from web.llm import make_client
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "maa-ikke-sendes")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "")
+    assert make_client() is None
+    monkeypatch.setenv("OPENROUTER_API_KEY", "or-test")
+    seen = {}
+
+    def reply(request):
+        seen.update(request.headers, url=str(request.url))
+        return httpx2.Response(200, json={"id": "m", "type": "message", "role": "assistant", "model": "x", "content": [],
+                                         "stop_reason": "end_turn", "usage": {"input_tokens": 1, "output_tokens": 1}})
+
+    client = make_client().with_options(http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(reply)))
+    await client.messages.create(model="x", max_tokens=1, messages=[{"role": "user", "content": "hej"}])
+    assert seen["url"].startswith("https://openrouter.ai/api/v1/messages")
+    assert seen["authorization"] == "Bearer or-test"
+    assert "maa-ikke-sendes" not in str(seen)
+
+
 # --- Chatten med en falsk Claude -------------------------------------------------------
 
 
@@ -226,7 +252,7 @@ def uses(name, **arguments):
 class FakeClaude:
     def __init__(self, *replies):
         self.replies, self.calls = list(replies), []
-        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
+        self.messages = SimpleNamespace(create=self.create)
 
     async def create(self, **kwargs):
         self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
